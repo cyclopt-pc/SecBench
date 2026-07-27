@@ -1,0 +1,865 @@
+# pylint: disable=line-too-long
+"""
+Docker Container Management for Performance Benchmarking
+
+This module provides comprehensive Docker container orchestration capabilities for the
+performance analysis platform. It handles containerized execution environments
+with detailed resource monitoring and metrics collection.
+
+The module supports multiple Docker runtimes including standard Docker and gVisor for
+enhanced security isolation. It manages the complete container lifecycle from image
+building to execution monitoring and cleanup.
+
+Core Capabilities:
+    - Container Creation: Dynamic image building with custom Python environments
+    - Resource Management: CPU and memory limit configuration and enforcement
+    - Metrics Collection: Real-time performance monitoring during container execution
+    - Runtime Selection: Support for standard Docker and gVisor security runtimes
+    - Volume Mounting: Bidirectional data exchange between host and container
+    - Error Handling: Robust exception handling for container operations
+
+Metrics Collected:
+    - CPU: Usage percentages, time breakdowns, core allocation
+    - Memory: RSS, cache, swap usage, page faults, memory limits
+    - I/O: Block device read/write operations and byte transfers
+    - Network: Packet transmission, bandwidth usage, error rates
+    - Container: Exit codes, OOM conditions, execution metadata
+
+The DockerManager integrates with the broader benchmarking pipeline to provide
+isolated, reproducible execution environments for performance analysis while maintaining
+detailed observability into resource consumption patterns.
+"""
+import os
+import time
+import threading
+import queue
+import csv
+import json
+
+import docker
+from jinja2 import Environment, FileSystemLoader
+
+def save_csv(metrics, path):
+    """Save the metrics dict to a flat CSV file (one row per sample)."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+
+    headers = [
+        "timestamp_s", "sample_ms",
+        "cpu_usage_ns", "system_cpu_usage_ns", "online_cpus", "cpu_percent",
+        "mem_usage", "mem_max_usage", "mem_limit", "mem_percent",
+        "mem_cache", "mem_rss", "mem_swap",
+        "mem_active_anon", "mem_inactive_anon",
+        "mem_active_file", "mem_inactive_file",
+        "mem_pgfault", "mem_pgmajfault",
+        "net_rx_bytes", "net_tx_bytes",
+        "net_rx_packets", "net_tx_packets",
+        "net_rx_dropped", "net_tx_dropped",
+        "net_rx_errors", "net_tx_errors",
+        "blk_read_bytes", "blk_write_bytes",
+        "blk_read_ops", "blk_write_ops",
+        "pids_current",
+    ]
+
+    n = len(metrics.get("timestamps_s", []))
+    if n == 0:
+        return
+
+    # Flatten io_stats: sum across all devices per sample
+    io_stats = metrics.get("io_stats", {})
+    read_b = io_stats.get("read_bytes", {})
+    write_b = io_stats.get("write_bytes", {})
+    read_o = io_stats.get("read_ops", {})
+    write_o = io_stats.get("write_ops", {})
+
+    blk_rb = [sum(read_b.get(dev, [0] * n)[i] for dev in read_b) for i in range(n)]
+    blk_wb = [sum(write_b.get(dev, [0] * n)[i] for dev in write_b) for i in range(n)]
+    blk_ro = [sum(read_o.get(dev, [0] * n)[i] for dev in read_o) for i in range(n)]
+    blk_wo = [sum(write_o.get(dev, [0] * n)[i] for dev in write_o) for i in range(n)]
+
+    # Flatten network_stats: sum across all interfaces per sample
+    net_stats = metrics.get("network_stats", {})
+
+    def net_sum(field):
+        return [sum(net_stats[iface][field][i]
+                    for iface in net_stats
+                    if field in net_stats[iface] and i < len(net_stats[iface][field]))
+                for i in range(n)]
+
+    net_rx_b  = net_sum("rx_bytes")
+    net_tx_b  = net_sum("tx_bytes")
+    net_rx_pk = net_sum("rx_packets")
+    net_tx_pk = net_sum("tx_packets")
+    net_rx_dr = net_sum("rx_dropped")
+    net_tx_dr = net_sum("tx_dropped")
+    net_rx_er = net_sum("rx_errors")
+    net_tx_er = net_sum("tx_errors")
+
+    cpu   = metrics.get("cpu_stats", {})
+    mem   = metrics.get("memory_stats", {})
+    pids  = metrics.get("pids_stats", {}).get("current", [0] * n)
+    sample_ms_list = metrics.get("sample_milliseconds", metrics.get("timestamps_s", []))
+
+    with open(path, "w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(headers)
+        for i in range(n):
+            writer.writerow([
+                round(metrics["timestamps_s"][i], 4),
+                sample_ms_list[i] if i < len(sample_ms_list) else 0,
+                cpu.get("cpu_usage", [0] * n)[i], cpu.get("system_cpu_usage", [0] * n)[i],
+                cpu.get("online_cpus", [0] * n)[i], round(cpu.get("cpu_percent", [0] * n)[i], 4),
+                mem.get("usage", [0] * n)[i], mem.get("max_usage", [0] * n)[i],
+                mem.get("limit", [0] * n)[i], round(mem.get("memory_percent", [0] * n)[i], 4),
+                mem.get("cache", [0] * n)[i], mem.get("rss", [0] * n)[i], mem.get("swap", [0] * n)[i],
+                mem.get("active_anon", [0] * n)[i], mem.get("inactive_anon", [0] * n)[i],
+                mem.get("active_file", [0] * n)[i], mem.get("inactive_file", [0] * n)[i],
+                mem.get("pgfault", [0] * n)[i], mem.get("pgmajfault", [0] * n)[i],
+                net_rx_b[i] if i < len(net_rx_b) else 0, net_tx_b[i] if i < len(net_tx_b) else 0,
+                net_rx_pk[i] if i < len(net_rx_pk) else 0, net_tx_pk[i] if i < len(net_tx_pk) else 0,
+                net_rx_dr[i] if i < len(net_rx_dr) else 0, net_tx_dr[i] if i < len(net_tx_dr) else 0,
+                net_rx_er[i] if i < len(net_rx_er) else 0, net_tx_er[i] if i < len(net_tx_er) else 0,
+                blk_rb[i], blk_wb[i], blk_ro[i], blk_wo[i],
+                pids[i] if i < len(pids) else 0,
+            ])
+
+
+def save_json(metrics, path):
+    """Save the full nested metrics dict to a JSON file."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        json.dump(metrics, f, indent=2)
+
+
+class DockerManager:
+
+    """
+    Docker container orchestration for performance benchmarking.
+    
+    Manages complete container lifecycle including image building, execution monitoring,
+    and metrics collection. Supports standard Docker and gVisor runtimes with configurable
+    resource limits and real-time performance monitoring.
+    
+    Attributes:
+        docker_client: Docker API client for container operations
+        runtime (str): Container runtime ('runc' or 'runsc' for gVisor)
+        cpu_limit (int): Maximum CPU cores allocated to containers
+        mem_limit (str): Maximum memory limit for containers
+    
+    Main Methods:
+        create_dockerfile: Generate dynamic Dockerfiles from templates
+        build_docker_image: Build container images for experiments
+        run_docker_container: Execute containers with metrics collection
+        collect_container_metrics: Real-time monitoring of container resources
+    """
+
+    def __init__(self, root_folder_path, execution_environment='docker', cpu_limit=4, mem_limit='8g'):
+        """
+        Initialize the DockerManager.
+
+        Args:
+            root_folder_path (str): Defines the build scope, files only within this directory
+              are available for the Dockerfile to include in the image.
+            execution_environment (str): The execution environment for the Docker container.
+              Defaults to 'docker'. Use 'docker-gvisor' for gVisor runtime.
+        """
+        self.docker_client = docker.from_env()  # Uses specific variables to create the client
+        self.root_folder_path = root_folder_path
+        self.runtime = 'runsc' if execution_environment == 'docker-gvisor' else 'runc'
+
+        self.cpu_limit = cpu_limit
+        self.mem_limit = mem_limit
+
+    def set_container_limits(self, cpu_limit, mem_limit):
+        """
+        Set the memory and CPU limits for the Docker container.
+        """
+
+        self.cpu_limit = cpu_limit
+        self.mem_limit = mem_limit
+
+    def create_dockerfile(self, output_file_path, language,
+                          language_version, paths=None, env_variables=None, dockerfile_name='Dockerfile'):
+        """
+        Create a Dockerfile dynamically using a Jinja2 template.
+
+        Args:
+            output_file_path (str): The path where the generated Dockerfile will be saved.
+            paths (list, optional): A list of dictionaries containing source and target paths.
+                Defaults to [{"source": "src/benchmarker", "target": "."}]
+            python_version (str): The version of Python to use. Defaults to '3.8'.
+            env_variables (dict, optional): Environment variables for the Dockerfile.
+                Defaults to empty dict.
+            dockerfile_name (str): Name of the Dockerfile. Defaults to 'Dockerfile'.
+
+        Returns:
+            str: The path to the created Dockerfile.
+        """
+
+        print(f'Creating Dockerfile for {language} version {language_version} ...')
+
+        if paths is None:
+            paths = [{"source": "src/benchmarker", "target": "."}]
+
+        if env_variables is None:
+            env_variables = {}
+
+        env = Environment(loader=FileSystemLoader([
+            '.',
+            'src/benchmarker/utils/templates',
+            'benchmarker/utils/templates',
+            'utils/templates',
+            'templates',
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), 'templates')
+        ]))
+        template = env.get_template('Dockerfile-python.j2')
+        output = template.render(
+            language=language,
+            language_version=language_version,
+            env_vars=env_variables,
+            paths=paths
+        )
+        dockerfile_path = os.path.join(output_file_path, dockerfile_name)
+        with open(dockerfile_path, 'w') as f:
+            f.write(output)
+
+        return dockerfile_path
+
+    def build_docker_image(self, experiment_id, dockerfile_path):
+        """
+        Build the Docker image using a Dockerfile.
+
+        Args:
+            experiment_id (str): The unique identifier for the experiment.
+            dockerfile_path (str): The path to the Dockerfile to be used for building the image.
+        """
+
+        print(f"Building Docker image for experiment {experiment_id} ...")
+
+        image, build_logs = self.docker_client.images.build(
+            path=self.root_folder_path,
+            dockerfile=dockerfile_path,
+            tag=f'raise-exp-{experiment_id}',
+            forcerm=True,
+            quiet=True
+        )
+
+        for chunk in build_logs:
+            if "stream" in chunk: # Usual logs -> required as error details are stored as this logs
+                log_line = chunk["stream"].strip()
+                print(log_line)
+            elif "errorDetail" in chunk:
+                print('Error:', chunk["errorDetail"].get("message", "").strip())
+
+        return image
+
+
+    def remove_docker_image(self, image, force=True):
+        """
+        Remove a Docker image using the Docker client.
+
+        Args:
+            image (docker.models.images.Image): The Docker image to be removed.
+        """
+
+        self.docker_client.images.remove(image.id, force=force)
+
+
+
+    def collect_container_metrics(self, container, interval=0.1, stop_event=None, output_folder=None):
+        """
+        Collect metrics from a running Docker container by reading cgroup v2 and
+        /proc files directly — avoiding Docker SDK stats API overhead.
+
+        CPU and memory calculations follow:
+        https://docs.docker.com/reference/api/engine/version/v1.45/#tag/Container/operation/ContainerStats
+
+        Args:
+            container (docker.models.containers.Container): The Docker container to monitor.
+            interval (float): Sampling interval in seconds (default 0.1 = 100ms).
+            stop_event (threading.Event): Optional event to signal when to stop.
+            output_folder (str, optional): Folder where container_metrics.csv and .json are saved.
+
+        Returns:
+            dict: Collected metrics.
+        """
+        print(f"Collecting container metrics for container {container.name} via cgroups/proc...")
+
+        container_id = container.id
+        try:
+            container.reload()
+            pid = container.attrs.get('State', {}).get('Pid', 0)
+        except Exception:
+            pid = 0
+
+        nano_cpus = container.attrs.get('HostConfig', {}).get('NanoCpus', 0)
+        TOTAL_SYSTEM_CPUS = os.cpu_count() or 1
+        ONLINE_CPUS = max(1, round(nano_cpus / 1e9)) if nano_cpus > 0 else TOTAL_SYSTEM_CPUS
+
+        possible_paths = [
+            f"/sys/fs/cgroup/system.slice/docker-{container_id}.scope",
+            f"/sys/fs/cgroup/docker/{container_id}",
+            f"/sys/fs/cgroup/system.slice/docker.service/docker-{container_id}.scope",
+        ]
+        cgroup_path = next((p for p in possible_paths if os.path.exists(p)), None)
+
+        CLK_TCK = os.sysconf('SC_CLK_TCK') if hasattr(os, 'sysconf') else 100
+        NS_PER_TICK = 1_000_000_000 / CLK_TCK
+
+        def _read_int(path):
+            try:
+                with open(path) as f:
+                    v = f.read().strip()
+                    return 0 if v == "max" else int(v)
+            except Exception:
+                return 0
+
+        def read_cpu_usage_ns():
+            if not cgroup_path:
+                return 0
+            try:
+                with open(f"{cgroup_path}/cpu.stat") as f:
+                    for line in f:
+                        parts = line.split()
+                        if parts[0] == "usage_usec":
+                            return int(parts[1]) * 1000
+            except Exception:
+                pass
+            return 0
+
+        def read_system_cpu_ns():
+            try:
+                with open("/proc/stat") as f:
+                    line = f.readline()
+                return int(sum(int(x) for x in line.split()[1:]) * NS_PER_TICK)
+            except Exception:
+                return 0
+
+        def read_memory_stats():
+            result = {
+                "usage": 0, "max_usage": 0, "limit": 0,
+                "cache": 0, "rss": 0, "swap": 0,
+                "active_anon": 0, "inactive_anon": 0,
+                "active_file": 0, "inactive_file": 0,
+                "pgfault": 0, "pgmajfault": 0,
+            }
+            if not cgroup_path:
+                return result
+            result["usage"] = _read_int(f"{cgroup_path}/memory.current")
+            result["max_usage"] = _read_int(f"{cgroup_path}/memory.peak")
+            result["limit"] = _read_int(f"{cgroup_path}/memory.max")
+            stat_map = {
+                "file": "cache", "anon": "rss",
+                "active_anon": "active_anon", "inactive_anon": "inactive_anon",
+                "active_file": "active_file", "inactive_file": "inactive_file",
+                "pgfault": "pgfault", "pgmajfault": "pgmajfault",
+            }
+            try:
+                with open(f"{cgroup_path}/memory.stat") as f:
+                    for line in f:
+                        parts = line.split()
+                        if len(parts) == 2 and parts[0] in stat_map:
+                            result[stat_map[parts[0]]] = int(parts[1])
+            except Exception:
+                pass
+            result["swap"] = max(0, _read_int(f"{cgroup_path}/memory.swap.current") - result["usage"])
+            return result
+
+        def read_blkio_stats():
+            rb, wb, ro, wo = {}, {}, {}, {}
+            if not cgroup_path:
+                return rb, wb, ro, wo
+            try:
+                with open(f"{cgroup_path}/io.stat") as f:
+                    for line in f:
+                        parts = line.split()
+                        if not parts:
+                            continue
+                        major = parts[0].split(":")[0]
+                        r = w = rop = wop = 0
+                        for token in parts[1:]:
+                            if token.startswith("rbytes="): r = int(token[7:])
+                            elif token.startswith("wbytes="): w = int(token[7:])
+                            elif token.startswith("rios="): rop = int(token[5:])
+                            elif token.startswith("wios="): wop = int(token[5:])
+                        rb[major] = r
+                        wb[major] = w
+                        ro[major] = rop
+                        wo[major] = wop
+            except Exception:
+                pass
+            return rb, wb, ro, wo
+
+        def read_net_stats():
+            result = {}
+            if not pid or pid <= 0:
+                return result
+            try:
+                with open(f"/proc/{pid}/net/dev") as f:
+                    for line in f:
+                        line = line.strip()
+                        if ":" not in line:
+                            continue
+                        iface, rest = line.split(":", 1)
+                        iface = iface.strip()
+                        if iface == "lo":
+                            continue
+                        cols = rest.split()
+                        if len(cols) < 12:
+                            continue
+                        result[iface] = {
+                            "rx_bytes": int(cols[0]), "rx_packets": int(cols[1]),
+                            "rx_errors": int(cols[2]), "rx_dropped": int(cols[3]),
+                            "tx_bytes": int(cols[8]), "tx_packets": int(cols[9]),
+                            "tx_errors": int(cols[10]), "tx_dropped": int(cols[11]),
+                        }
+            except Exception:
+                pass
+            return result
+
+        metrics = {
+            "timestamps_s": [],
+            "sample_milliseconds": [],
+            "cpu_stats": {
+                "cpu_usage": [], "system_cpu_usage": [],
+                "online_cpus": [], "cpu_percent": [],
+            },
+            "memory_stats": {
+                "usage": [], "max_usage": [], "limit": [], "memory_percent": [],
+                "cache": [], "rss": [], "swap": [],
+                "active_anon": [], "inactive_anon": [],
+                "active_file": [], "inactive_file": [],
+                "pgfault": [], "pgmajfault": [],
+            },
+            "io_stats": {
+                "read_bytes": {}, "write_bytes": {},
+                "read_ops": {}, "write_ops": {},
+            },
+            "network_stats": {},
+            "pids_stats": {"current": []},
+            "metadata": {
+                "start_time": int(time.time() * 1000),
+                "end_time": None,
+            },
+        }
+
+        prev_cpu_ns = prev_sys_ns = 0
+        first = True
+        start_time = time.time()
+
+        try:
+            while not (stop_event and stop_event.is_set()):
+                try:
+                    container.reload()
+                    if container.status != "running":
+                        break
+                except Exception:
+                    break
+
+                loop_start = time.time()
+                timestamp_s = loop_start - start_time
+                sample_ms = int(loop_start * 1000)
+
+                curr_cpu_ns = read_cpu_usage_ns()
+                curr_sys_ns = read_system_cpu_ns()
+                cpu_percent = 0.0
+                if not first:
+                    cpu_delta = curr_cpu_ns - prev_cpu_ns
+                    sys_delta = curr_sys_ns - prev_sys_ns
+                    if sys_delta > 0:
+                        cpu_percent = (cpu_delta * TOTAL_SYSTEM_CPUS) / (sys_delta * ONLINE_CPUS) * 100.0
+                prev_cpu_ns = curr_cpu_ns
+                prev_sys_ns = curr_sys_ns
+                first = False
+
+                mem = read_memory_stats()
+                mem_pct = (mem["usage"] / mem["limit"] * 100.0) if mem["limit"] > 0 else 0.0
+
+                blk_rb, blk_wb, blk_ro, blk_wo = read_blkio_stats()
+                net = read_net_stats()
+                pids_current = _read_int(f"{cgroup_path}/pids.current") if cgroup_path else 0
+
+                metrics["timestamps_s"].append(timestamp_s)
+                metrics["sample_milliseconds"].append(sample_ms)
+
+                metrics["cpu_stats"]["cpu_usage"].append(curr_cpu_ns)
+                metrics["cpu_stats"]["system_cpu_usage"].append(curr_sys_ns)
+                metrics["cpu_stats"]["online_cpus"].append(ONLINE_CPUS)
+                metrics["cpu_stats"]["cpu_percent"].append(cpu_percent)
+
+                metrics["memory_stats"]["usage"].append(mem["usage"])
+                metrics["memory_stats"]["max_usage"].append(mem["max_usage"])
+                metrics["memory_stats"]["limit"].append(mem["limit"])
+                metrics["memory_stats"]["memory_percent"].append(mem_pct)
+                metrics["memory_stats"]["cache"].append(mem["cache"])
+                metrics["memory_stats"]["rss"].append(mem["rss"])
+                metrics["memory_stats"]["swap"].append(mem["swap"])
+                metrics["memory_stats"]["active_anon"].append(mem["active_anon"])
+                metrics["memory_stats"]["inactive_anon"].append(mem["inactive_anon"])
+                metrics["memory_stats"]["active_file"].append(mem["active_file"])
+                metrics["memory_stats"]["inactive_file"].append(mem["inactive_file"])
+                metrics["memory_stats"]["pgfault"].append(mem["pgfault"])
+                metrics["memory_stats"]["pgmajfault"].append(mem["pgmajfault"])
+
+                n = len(metrics["timestamps_s"])
+                for major, val in blk_rb.items():
+                    for key in ("read_bytes", "write_bytes", "read_ops", "write_ops"):
+                        metrics["io_stats"][key].setdefault(major, [])
+                        while len(metrics["io_stats"][key][major]) < n - 1:
+                            metrics["io_stats"][key][major].append(0)
+                    metrics["io_stats"]["read_bytes"][major].append(val)
+                    metrics["io_stats"]["write_bytes"][major].append(blk_wb.get(major, 0))
+                    metrics["io_stats"]["read_ops"][major].append(blk_ro.get(major, 0))
+                    metrics["io_stats"]["write_ops"][major].append(blk_wo.get(major, 0))
+
+                for iface, idata in net.items():
+                    if iface not in metrics["network_stats"]:
+                        metrics["network_stats"][iface] = {
+                            k: [] for k in ("rx_bytes", "tx_bytes", "rx_packets", "tx_packets",
+                                            "rx_dropped", "tx_dropped", "rx_errors", "tx_errors")
+                        }
+                    for k in metrics["network_stats"][iface]:
+                        metrics["network_stats"][iface][k].append(idata[k])
+
+                metrics["pids_stats"]["current"].append(pids_current)
+
+                elapsed = time.time() - loop_start
+                remaining = interval - elapsed
+                if remaining > 0:
+                    time.sleep(remaining)
+
+        except Exception as e:
+            print(f"Error collecting container metrics: {e}")
+
+        metrics["metadata"]["end_time"] = int(time.time() * 1000)
+
+        if output_folder:
+            csv_path = os.path.join(output_folder, "container_metrics.csv")
+            json_path = os.path.join(output_folder, "container_metrics.json")
+            save_csv(metrics, csv_path)
+            save_json(metrics, json_path)
+
+        return metrics
+
+    def sample_container_tick(self, container, prev_state=None):
+        """
+        Perform a single 100ms sample tick of cgroups v2 & /proc metrics for a container.
+        Returns a dictionary of exact-match metric fields and the new state dict.
+        """
+        if prev_state is None:
+            prev_state = {}
+
+        container_id = getattr(container, "id", str(container))
+        cgroup_path = prev_state.get("cgroup_path")
+        pid = prev_state.get("pid")
+
+        if not cgroup_path:
+            possible_paths = [
+                f"/sys/fs/cgroup/system.slice/docker-{container_id}.scope",
+                f"/sys/fs/cgroup/docker/{container_id}",
+                f"/sys/fs/cgroup/system.slice/docker.service/docker-{container_id}.scope",
+            ]
+            cgroup_path = next((p for p in possible_paths if os.path.exists(p)), None)
+
+        if pid is None:
+            try:
+                if hasattr(container, "reload"):
+                    container.reload()
+                    pid = container.attrs.get("State", {}).get("Pid", 0)
+                else:
+                    pid = 0
+            except Exception:
+                pid = 0
+
+        # 1. Read CPU usage_usec, user_usec, system_usec
+        cpu_ns = 0
+        user_sec = 0.0
+        sys_sec = 0.0
+        if cgroup_path:
+            try:
+                with open(f"{cgroup_path}/cpu.stat") as f:
+                    for line in f:
+                        parts = line.split()
+                        if parts:
+                            if parts[0] == "usage_usec":
+                                cpu_ns = int(parts[1]) * 1000
+                            elif parts[0] == "user_usec":
+                                user_sec = int(parts[1]) / 1_000_000.0
+                            elif parts[0] == "system_usec":
+                                sys_sec = int(parts[1]) / 1_000_000.0
+            except Exception:
+                pass
+
+        sys_ns = 0
+        try:
+            CLK_TCK = os.sysconf('SC_CLK_TCK') if hasattr(os, 'sysconf') else 100
+            NS_PER_TICK = 1_000_000_000 / CLK_TCK
+            with open("/proc/stat") as f:
+                line = f.readline()
+            sys_ns = int(sum(int(x) for x in line.split()[1:]) * NS_PER_TICK)
+        except Exception:
+            pass
+
+        prev_cpu = prev_state.get("cpu_ns", 0)
+        prev_sys = prev_state.get("sys_ns", 0)
+
+        nano_cpus = getattr(container, "attrs", {}).get("HostConfig", {}).get("NanoCpus", 0)
+        TOTAL_SYSTEM_CPUS = os.cpu_count() or 1
+        ONLINE_CPUS = max(1, round(nano_cpus / 1e9)) if nano_cpus > 0 else TOTAL_SYSTEM_CPUS
+
+        cpu_delta = cpu_ns - prev_cpu
+        sys_delta = sys_ns - prev_sys
+
+        if sys_delta > 0 and cpu_delta >= 0:
+            cpu_percent = round((cpu_delta / sys_delta) * ONLINE_CPUS * 100.0, 2)
+        else:
+            cpu_percent = 0.0
+
+        # 2. Read Memory
+        mem_rss = 0
+        mem_vms = 0
+        mem_cache = 0
+        mem_swap = 0
+        mem_active_anon = 0
+        mem_inactive_anon = 0
+        mem_active_file = 0
+        mem_inactive_file = 0
+        mem_pgfault = 0
+        mem_pgmajfault = 0
+
+        if cgroup_path:
+            try:
+                with open(f"{cgroup_path}/memory.current") as f:
+                    mem_vms = int(f.read().strip())
+            except Exception:
+                pass
+            try:
+                with open(f"{cgroup_path}/memory.stat") as f:
+                    for line in f:
+                        parts = line.split()
+                        if len(parts) == 2:
+                            k, v = parts[0], int(parts[1])
+                            if k == "anon": mem_rss = v
+                            elif k == "file": mem_cache = v
+                            elif k == "active_anon": mem_active_anon = v
+                            elif k == "inactive_anon": mem_inactive_anon = v
+                            elif k == "active_file": mem_active_file = v
+                            elif k == "inactive_file": mem_inactive_file = v
+                            elif k == "pgfault": mem_pgfault = v
+                            elif k == "pgmajfault": mem_pgmajfault = v
+            except Exception:
+                pass
+            try:
+                with open(f"{cgroup_path}/memory.swap.current") as f:
+                    mem_swap = int(f.read().strip())
+            except Exception:
+                pass
+
+        # 3. Read Block IO
+        tot_read = 0
+        tot_write = 0
+        tot_read_ops = 0
+        tot_write_ops = 0
+        if cgroup_path:
+            try:
+                with open(f"{cgroup_path}/io.stat") as f:
+                    for line in f:
+                        parts = line.split()
+                        for token in parts[1:]:
+                            if token.startswith("rbytes="): tot_read += int(token[7:])
+                            elif token.startswith("wbytes="): tot_write += int(token[7:])
+                            elif token.startswith("rios="): tot_read_ops += int(token[5:])
+                            elif token.startswith("wios="): tot_write_ops += int(token[5:])
+            except Exception:
+                pass
+
+        # 4. Read PIDs / Threads count
+        num_threads = 0
+        if cgroup_path:
+            try:
+                with open(f"{cgroup_path}/pids.current") as f:
+                    num_threads = int(f.read().strip())
+            except Exception:
+                pass
+
+        # 5. Read FDs count & Context Switches from /proc/{pid}/
+        num_fds = 0
+        voluntary_ctx = 0
+        involuntary_ctx = 0
+        if pid and pid > 0:
+            try:
+                num_fds = len(os.listdir(f"/proc/{pid}/fd"))
+            except Exception:
+                pass
+            try:
+                with open(f"/proc/{pid}/status") as f:
+                    for line in f:
+                        if line.startswith("voluntary_ctxt_switches:"):
+                            voluntary_ctx = int(line.split(":")[1].strip())
+                        elif line.startswith("nonvoluntary_ctxt_switches:"):
+                            involuntary_ctx = int(line.split(":")[1].strip())
+            except Exception:
+                pass
+
+        new_state = {
+            "cgroup_path": cgroup_path,
+            "pid": pid,
+            "cpu_ns": cpu_ns,
+            "sys_ns": sys_ns,
+            "online_cpus": ONLINE_CPUS
+        }
+
+        tick_metrics = {
+            "cpu_percent": cpu_percent,
+            "user_sec": user_sec,
+            "sys_sec": sys_sec,
+            "mem_rss": mem_rss,
+            "mem_vms": mem_vms,
+            "mem_cache": mem_cache,
+            "mem_swap": mem_swap,
+            "mem_active_anon": mem_active_anon,
+            "mem_inactive_anon": mem_inactive_anon,
+            "mem_active_file": mem_active_file,
+            "mem_inactive_file": mem_inactive_file,
+            "mem_pgfault": mem_pgfault,
+            "mem_pgmajfault": mem_pgmajfault,
+            "io_read_bytes": tot_read,
+            "io_write_bytes": tot_write,
+            "io_read_ops": tot_read_ops,
+            "io_write_ops": tot_write_ops,
+            "num_threads": num_threads,
+            "num_fds": num_fds,
+            "voluntary_ctx": voluntary_ctx,
+            "involuntary_ctx": involuntary_ctx,
+        }
+
+        return tick_metrics, new_state
+
+
+
+
+    def run_docker_container(self, image, output_folder, experiment_id, timeout, env_vars=None):
+        """
+        Run a Docker container with the specified image and configuration.
+
+        This method runs a Docker container using the provided image and mounts the
+        specified output folder. It also sets up the environment variables and waits
+        for the container to finish execution within the given timeout period.
+        
+        Threading is used for metrics collection since Docker API calls are I/O-bound 
+        operations where the Python GIL is released during network/API calls. This 
+        provides better performance than multiprocessing for this specific task while 
+        maintaining lower resource usage.
+
+        Args:
+          image (docker.models.images.Image): The Docker image to run.
+          output_folder (str): The path to the folder where the container's output will be stored.
+          experiment_id (str): A unique identifier for the experiment.
+          timeout (int): The maximum time (in seconds) to wait for the container
+            to finish execution.
+
+        Returns:
+            tuple: (container, logs, metrics)
+        """
+        if env_vars is None:
+            env_vars = {}
+
+        # Create the output folder if it doesn't exist
+        os.makedirs(output_folder, exist_ok=True)
+
+        # Add host UID/GID to environment variables for chown in container
+        env_vars['HOST_UID'] = str(os.getuid())
+        env_vars['HOST_GID'] = str(os.getgid())
+
+        output_folder = os.path.abspath(output_folder)
+
+        print(f"Running container container_raise_{experiment_id} with {self.cpu_limit} CPUs" +
+              f" and {self.mem_limit}b of RAM...")
+
+        container = self.docker_client.containers.run(
+            image=image.id,
+            name=f"container_raise_{experiment_id}",
+            detach=True,
+            mounts=[
+                {
+                    'Type': 'bind',
+                    'Source': output_folder,
+                    'Target': '/workspace/code_runner/results',
+                    "ReadOnly": False
+                },
+            ],
+            runtime=self.runtime,
+            # Limits to #cpus CPUs worth of processing power, without limiting which CPUs are used
+            nano_cpus=int(self.cpu_limit * 1e9),
+            mem_limit=self.mem_limit,
+            mem_swappiness=0,
+            environment=env_vars
+        )
+
+        # Create a queue to store metrics
+        metrics_queue = queue.Queue()
+        stop_event = threading.Event()
+
+        # Define a function to collect metrics and put them in the queue
+        def collect_and_store_metrics():
+            metrics = self.collect_container_metrics(container, interval=0.1, stop_event=stop_event, output_folder=output_folder)
+            metrics_queue.put(metrics)
+
+        # Start metrics collection in a separate thread
+        metrics_thread = threading.Thread(target=collect_and_store_metrics)
+        metrics_thread.daemon = True  # Make the thread exit when the main thread exits
+        metrics_thread.start()
+
+        # Wait for the container to finish
+        timed_out = False
+        try:
+            result = container.wait(timeout=timeout)
+            print('Container result:', result)
+        except Exception as e:
+            print(f"Container Timed out: {e}")
+            # Use stop() instead of kill() to allow trap cleanup to run
+            # stop() sends SIGTERM (graceful), then SIGKILL after timeout
+            container.stop(timeout=30)  # Wait 30 seconds for graceful shutdown
+            timed_out = True
+
+        # Signal the metrics thread to stop and get metrics from the queue
+        stop_event.set()
+        metrics_thread.join(timeout=5)  # Wait for the metrics thread to finish
+
+        # Get metrics from the queue
+        try:
+            metrics = metrics_queue.get(timeout=1)
+        except queue.Empty:
+            metrics = {"error": "Failed to collect metrics"}
+
+        # Get logs
+        run_success, logs = self.get_container_metadata(container, timed_out)
+
+        return run_success, container, logs, metrics
+
+    def remove_docker_container(self, container):
+        """
+        Remove a Docker container.
+        This method forcefully removes a specified Docker container.
+        Args:
+            container (docker.models.containers.Container): The Docker container
+                instance to be removed.
+        """
+
+        container.remove(force=True)
+
+    def get_container_metadata(self, container, timed_out=False):
+        """Retrieves metadata information from a Docker container including logs and exit status."""
+
+        container_info = self.docker_client.api.inspect_container(container.id)
+        oom_killed = container_info.get('State', {}).get('OOMKilled', False)
+        exit_code = container_info.get('State', {}).get('ExitCode', 0)
+
+        success = exit_code == 0
+
+        if timed_out:
+            msg = "Container terminated due to timeout. Experiment exceeded the allowed time limit"
+            return success, msg
+        if oom_killed or exit_code == 137:
+            return success, "Container terminated due to resource exhaustion"
+        else:
+            return success, container.logs()

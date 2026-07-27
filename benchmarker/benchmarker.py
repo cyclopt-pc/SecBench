@@ -1,0 +1,1994 @@
+# pylint: disable=no-name-in-module, import-error, line-too-long, too-many-lines
+"""
+Performance Benchmarking Engine
+
+This module provides comprehensive performance monitoring for CPU, memory, I/O operations,
+and process statistics during execution. Supports host and Docker(-gVisor) execution.
+
+Data Collection includes CPU (Percentage, time breakdowns (user/system/iowait), process
+affinity), Memory (RSS, USS, VMS, shared memory, swap usage, and detailed memory mapping),
+I/O (Read/write operations), Process (Thread count, file descriptors, context switches,
+priority levels), System (Process tree hierarchy, user/group IDs, creation timestamps).
+
+Output Formats: Raw data, Statistics, Metadata, Visualizations
+"""
+
+from collections import deque
+import multiprocessing
+import shutil
+import threading
+import sys
+import os
+import subprocess
+import shlex
+import time
+import math
+import json
+import csv
+import pika
+
+try:
+    import pynvml
+    _pynvml_available = True
+except ImportError:
+    _pynvml_available = False
+
+import numpy as np
+import psutil
+import matplotlib.pyplot as plt
+from dotenv import load_dotenv
+
+if __name__ == "__main__":
+    from utils.utils import current_milli_time, moving_average, call_attr_safe, add_dict_values, remove_dict_keys, ionice_to_dict, get_dict_safe
+    from utils.timeout_handler import TimeoutHandler
+    from utils.venv_installer import VenvInstaller
+    from utils.docker_manager import DockerManager
+else:
+    from .utils.utils import current_milli_time, moving_average, call_attr_safe, add_dict_values, remove_dict_keys, ionice_to_dict, get_dict_safe
+    from .utils.timeout_handler import TimeoutHandler
+    from .utils.venv_installer import VenvInstaller
+    from .utils.docker_manager import DockerManager
+
+load_dotenv(dotenv_path=os.path.join(os.path.dirname(__file__), '.env'), override=True)
+
+class Benchmarker(DockerManager):
+    """
+    Performance benchmarking engine for monitoring source code or shell commands execution.
+
+    Provides comprehensive resource monitoring (CPU, memory, I/O) for scripts
+    running in host or containerized environments. Supports real-time metrics collection,
+    statistical analysis, and timeout handling.
+    """
+    def __init__(self, interval=0.1, cwd='.', ishost=True, execution_environment='host',
+                 root_folder_path='.', process_timeout=3600, process_warning_timeout=1200,
+                 cpu_limit=4, mem_limit='8g', exclude_non_aggregated = False) -> None:
+        self.execution_environment = execution_environment
+        self.interval = interval
+        self.shared_process_dict = {}
+        self.cwd = cwd
+        self.process_timeout = process_timeout
+        self.process_warning_timeout = process_warning_timeout
+        self.exclude_non_aggregated = exclude_non_aggregated
+        self.live = False
+        self.update_interval = None
+        self.streaming_mode = False
+        self.amqp_url = None
+        self.queue_name = None
+
+        # Detect GPU availability once at construction time
+        self.gpu_available = False
+        if _pynvml_available:
+            try:
+                pynvml.nvmlInit()
+                self.gpu_available = pynvml.nvmlDeviceGetCount() > 0
+                pynvml.nvmlShutdown()
+            except pynvml.NVMLError:
+                pass
+
+        # Only initialize Docker functionality when running on host,
+        # not when inside the docker container.
+        if ishost:
+            super().__init__(root_folder_path, execution_environment, cpu_limit, mem_limit)
+
+    def _init_shared_dict(self):
+        # TODO: Remove unecessary values
+        shared_process_dict_template = {
+            "target_process_pid": -1,
+            "execution_start": -1,
+            "execution_end": -1,
+            "sample_milliseconds": deque([]),
+            "cpu_percentages": deque([]),
+            "memory_values": deque([]),
+            "io_values": deque([]),
+            "cpu_times": deque([]),
+            "ctx_switches": deque([]),
+            "num_threads": deque([]),
+            "num_fds": deque([]),
+            "nice": deque([]),
+            "ionice": deque([]),
+            "status": deque([]),
+            "gids": deque([]),
+            "uids": deque([]),
+            "ppid": deque([]),
+            "name": deque([]),
+            "cpu_num": deque([]),
+            "create_time": deque([]),
+            "terminal": deque([]),
+            "username": deque([]),
+            # System-wide metrics
+            "sys_cpu_times": deque([]),
+            "sys_cpu_percent": deque([]),
+            "sys_cpu_times_percent": deque([]),
+            "sys_cpu_stats": deque([]),
+            "sys_cpu_freq": deque([]),
+            "sys_virtual_memory": deque([]),
+            "sys_swap_memory": deque([]),
+            "sys_disk_io_counters": deque([]),
+            "sys_net_io_counters": deque([]),
+            "cpu_count": None,
+            "exit_status": None,
+            "std_out": None,
+            "err_out": None,
+            "terminated": False,
+            "skip_benchmarking": False
+        }
+        if self.gpu_available:
+            shared_process_dict_template["sys_gpu"] = deque([])
+            shared_process_dict_template["gpu_process"] = deque([])
+
+        manager = multiprocessing.Manager()
+        self.shared_process_dict = manager.dict(shared_process_dict_template)
+
+    def install_R_dependencies(self, main_script):
+        """
+        Installing dependences to run the R file
+        Then returns the Rscript command for running the input script.
+
+        Args:
+            main_script (str): Relative main R script path (including the .R extension)
+            requirements_file (str): The relative path to requirements.txt file
+        Returns:
+            tuple: (success, command)
+        """
+        success = True
+        script = os.path.join(os.getcwd(), main_script)
+        requirements_path = os.path.dirname(script)
+        requirements_file = os.path.join(requirements_path, 'renv.lock')
+        if not os.path.exists(script):
+            err = f'Script file {script} does NOT exist'
+            print(err)
+            return False, err
+
+        if not os.path.exists(requirements_file):
+            err = f'Requirements file {requirements_file} does NOT exist'
+            print(err)
+            return False, err
+
+        # Check for renv/ directory
+        renv_path = os.path.join(requirements_path, "renv")
+        if not os.path.exists(renv_path):
+            subprocess.run(
+                ["Rscript", "-e", "renv::init(bare = TRUE)"],
+                cwd=requirements_path,
+                check=False,
+            )
+        # Install dependencies into the R environment
+        result_1 = subprocess.run(
+            ["Rscript", "-e","renv::activate()"],
+            cwd=requirements_path,
+            capture_output=True,
+            text=True,
+            check=False
+        )
+        result_2 = subprocess.run(
+            ["Rscript", "-e","renv::restore()"],
+            cwd=requirements_path,
+            capture_output=True,
+            text=True,
+            check=False
+        )
+        if result_1.returncode != 0:
+            print("Error installing requirements:")
+            print(result_1.stderr)
+            success = False
+            return success, result_1.stderr
+        elif result_2.returncode != 0:
+            print("Error installing requirements:")
+            print(result_2.stderr)
+            success = False
+            return success, result_2.stderr
+        else:
+            print("Requirements installed successfully!.!")
+        # Create a wrapper script with a unique name that loads renv and sources the original script
+        # This ensures renv environment is active when the script runs
+        unique_id = str(int(time.time() * 1000000))  # microseconds timestamp
+        wrapper_script = os.path.join(requirements_path, f'.renv_wrapper_{unique_id}.R')
+        with open(wrapper_script, 'w', encoding='utf-8') as f:
+            f.write(f'renv::load("{requirements_path}")\n')
+            f.write(f'source("{script}")\n')
+
+        command = f"Rscript {wrapper_script}"
+
+        return success, command
+
+    def install_nodejs_dependencies(self, main_script):
+        """
+        Installing dependences to run the node.js file
+        Then returns the node.js command for running the input script.
+
+        Args:
+            main_script (str): Relative main node.js script path (including the .js extension)
+
+        Returns:
+            tuple: (success, command)
+        """
+
+        success = True
+        script = os.path.join(os.getcwd(), main_script)
+        requirements_path = os.path.dirname(script)
+        requirements_file = os.path.join(requirements_path, 'package.json')
+        if not os.path.exists(script):
+            err = f'Script file {script} does NOT exist'
+            print(err)
+            return False, err
+        elif not os.path.exists(requirements_file):
+            err = f'Requirements file {requirements_file} does NOT exist'
+            print(err)
+            return False, err
+
+        result = subprocess.run(["npm", "install"], cwd=requirements_path, capture_output=True,
+                                            text=True, check=False)
+        if result.returncode != 0:
+            print("Error installing requirements:")
+            print(result.stderr)
+            success = False
+            return success, result.stderr
+        else:
+            print("Requirements installed successfully!.!")
+
+        command = f"node {script}"
+
+        return success, command
+
+    def benchmark_script_docker(self, analysis_id, language, language_version,
+                                main_script, requirements_file, env_vars=None):
+        """
+        Benchmark a script within a Docker container.
+
+        Args:
+            analysis_id (str): A unique identifier for the analysis.
+            language (str): The name of the language that the script is written.
+            language_version (str): The version of language to be used in the Dockerfile.
+            main_script (str): The relative path to script and the script name.
+            (e.g. src/benchmarker/code_runner/experiment_3cb15b4b-f0e9-4e53-870b-24c25f9ba593.py)
+            requirements_file (str): The relative path to the requirements file
+            with respect to self.cwd.
+
+        Returns:
+            tuple: (dockerfile_path, results_folder_path, container_logs, container_metrics)
+        """
+
+        if env_vars is None:
+            env_vars = {}
+
+        dockerfile_name = f'Dockerfile-{analysis_id}'
+        dockerfile_paths_include = [{"source": "src/benchmarker", "target": "."}]
+        results_folder_path = f'{self.cwd}/results-{analysis_id}'
+
+        # Paths relative to the root_folder_path
+        execution_folder_name = os.path.basename(os.path.normpath(self.cwd)) # "code_runner"
+        env_variables = {
+            'ANALYSIS_ID': analysis_id,
+            'EXPERIMENT_WORKDIR': f'./{execution_folder_name}/',
+            'REQUIREMENTS_FILE': f'./{execution_folder_name}/{os.path.basename(requirements_file)}',
+            'EXPERIMENT_FILE': f'./{execution_folder_name}/{os.path.basename(main_script)}',
+            'RESULTS_FOLDER': f'./{execution_folder_name}/results',
+            'LANGUAGE': language,
+            'PROCESS_TIMEOUT': str(self.process_timeout),
+            'PROCESS_WARNING_TIMEOUT': str(self.process_warning_timeout)
+        }
+
+        dockerfile_path = self.create_dockerfile(self.cwd, language,
+            language_version, dockerfile_paths_include, env_variables, dockerfile_name)
+        image = self.build_docker_image(analysis_id, dockerfile_path)
+
+        run_success, container, container_logs, container_metrics = False, None, None, None
+        try:
+            run_success, container, container_logs, container_metrics = self.run_docker_container(
+                image, results_folder_path, analysis_id, self.process_timeout, env_vars
+            )
+        except Exception as e:
+            print(f"Docker container operation failed: {str(e)}")
+        finally:
+            try:
+                if container is not None:
+                    self.remove_docker_container(container)
+                else:
+                    container_name = f"container_raise_{analysis_id}"
+                    container_obj = self.docker_client.containers.get(container_name)
+                    self.remove_docker_container(container_obj)
+            except Exception:
+                pass  # Container doesn't exist or already removed
+            self.remove_docker_image(image)
+
+        return run_success, dockerfile_path, results_folder_path, container_logs, container_metrics
+
+    def benchmark_script(self, language, main_script, requirements_file, env_vars=None, live=False, streaming_mode=False):
+        """
+        Benchmarks a Python 3 script by creating a virtual environment,
+        installing the required packages, and executing the script or
+        benchmarks a node.js script by installing the required dependencies,
+        and executing the script and same for R.
+
+        Args:
+            language (str): The name of the language the main script is written.
+            main_script (str): The path to the main script to be benchmarked.
+            requirements_file (str, optional): The path to the requirements-dependencies  file.
+            live (bool): If True, flush metrics to CSV periodically.
+            streaming_mode (bool): If True, publish metrics to AMQP queue periodically.
+
+        Returns:
+            dict: A dictionary containing the results of the benchmark.
+        """
+
+        success = False
+        results = {'exit_status': -1}
+
+        if env_vars is None:
+            env_vars = {}
+        if language == 'python':
+            print('Creating venv and installing requirements ...')
+            venv_installer = VenvInstaller()
+            success, command = venv_installer.create_venv(main_script=main_script,
+                                                      requirements=requirements_file)
+        elif language == 'node.js':
+            folder_path = os.path.join(os.path.dirname(main_script), "node_modules")
+            print('Installing node.js requirements ...')
+            success, command = self.install_nodejs_dependencies(main_script=main_script)
+        elif language == 'r':
+            folder_path = os.path.join(os.path.dirname(main_script), "renv")
+            Rprofile_path = os.path.join(os.path.dirname(main_script), ".Rprofile")
+            # Check if renv/ folder and .Rprofile file exist
+            renv_exists = False
+            Rprofile_exists = False
+
+            if os.path.exists(os.path.join(folder_path)):
+                renv_exists = True
+            if os.path.exists(Rprofile_path):
+                Rprofile_exists = True
+            print('Installing R requirements ...')
+            success, command = self.install_R_dependencies(main_script=main_script)
+        else:
+            return results
+
+        if success is not True:
+            self.shared_process_dict['err_out'] = command
+        elif command is None:
+            self.shared_process_dict['err_out'] = "Command is NONE"
+        else:
+            results = self.benchmark_command(command, env_vars, live=live, streaming_mode=streaming_mode)
+
+        if language == 'python':
+            venv_installer.remove_venv()
+        elif language == 'node.js':
+            if os.path.exists(folder_path):
+                shutil.rmtree(folder_path)
+        elif language == 'r':
+            script_path = command.split()
+            if script_path[0] == "Rscript":
+                os.remove(script_path[1])
+            if os.path.exists(folder_path) and not renv_exists:
+                shutil.rmtree(folder_path)
+            if os.path.exists(Rprofile_path) and not Rprofile_exists:
+                os.remove(Rprofile_path)
+        return results
+
+    def benchmark_command(self, command, env_vars=None, live=False, streaming_mode=False):
+        """
+        Benchmark a shell command by monitoring its hardware usage and execution metrics.
+
+        Args:
+            command (str): The shell command to benchmark, e.g. 'python3 script.py'
+            live (bool): If True, flush metrics to CSV periodically.
+            streaming_mode (bool): If True, publish metrics to AMQP queue periodically.
+
+        Returns:
+            dict: Raw results containing hardware metrics, execution timing, process status,
+              output content and monitoring data
+
+        Raises:
+            Exception: Any non-timeout related exceptions during execution
+        """
+
+        if env_vars is None:
+            env_vars = {}
+
+        self.live = live
+        self.streaming_mode = streaming_mode
+        if self.live or self.streaming_mode:
+            self.update_interval = int(os.getenv('UPDATE_INTERVAL', 5))
+
+        self._setup_benchmarker()
+
+        # Initialize a sharable (among processes) dictionary
+        # TODO: Check if this should stay here or move to the constructor?
+        # What if we call benchmark command 2 times?
+        self._init_shared_dict()
+
+        commands_list = shlex.split(command)
+
+        # Start the monitoring processes
+        print("Starting monitoring processes")
+        hardware_usage_monitor = multiprocessing.Process(target = self.collect_hardware_usage)
+        # network_usage_monitor = multiprocessing.Process(target = self.collect_network_usage)
+
+        hardware_usage_monitor.start()
+        # network_usage_monitor.start()
+
+        # Start the master/target/monitored process
+        process_env = os.environ.copy()
+        process_env.update(env_vars)
+
+        print("Starting target process")
+        master_process = psutil.Popen(commands_list, stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE, cwd=self.cwd, env=process_env)
+        execution_start = current_milli_time()
+
+        if not self.shared_process_dict["skip_benchmarking"]:
+            self.shared_process_dict["target_process_pid"] = master_process.pid
+
+        self.shared_process_dict["execution_start"] = execution_start
+
+        # Start the timer thread. This will only through a warning after PROCESS_WARNING_TIMEOUT (s)
+        timeout_handler = TimeoutHandler(timeout=self.process_warning_timeout,
+                                         handler_type="Warning")
+        stop_flag = threading.Event()
+        timer_thread = threading.Thread(target=timeout_handler.timeout_handler,
+                                        args=(master_process, stop_flag))
+        timer_thread.start()
+
+        # Wait for the target process to finish
+        try:
+            outdata, errdata = master_process.communicate(timeout=self.process_timeout)
+        except Exception as e:
+            # Raise non-timeout errors
+            if e.__class__.__name__ != 'TimeoutExpired':
+                raise
+
+            # TODO: This should catch other exceptions too.
+            # Monitored process exceptions are caught by communicate().
+
+            self.shared_process_dict['execution_end'] = current_milli_time()
+            self.shared_process_dict['exit_status'] = -1
+            self.shared_process_dict['terminated'] = True
+        else:
+            outdata = outdata.decode(sys.stdout.encoding)
+            errdata = errdata.decode(sys.stderr.encoding)
+            exit_status = master_process.wait()
+
+            self.shared_process_dict['execution_end'] = current_milli_time()
+            self.shared_process_dict['exit_status'] = exit_status
+            self.shared_process_dict['terminated'] = False
+            self.shared_process_dict['std_out'] = outdata
+            self.shared_process_dict['err_out'] = errdata
+
+        print("Target process finished")
+
+        # Terminate the timing warning thread
+        stop_flag.set()
+        timer_thread.join()
+        print('Timeout warning thread terminated')
+
+        # Wait for the monitoring processes to finish
+        hardware_usage_monitor.join()
+        # network_usage_monitor.join()
+
+        print("Monitoring processes finished")
+
+        return self.get_raw_results()
+
+    def benchmark_pids(self, pids, live=False, streaming_mode=False):
+        """
+        Benchmark externally-running processes by attaching to their PIDs.
+
+        Monitors hardware usage (CPU, memory, I/O) for the given PIDs and their
+        child processes. No subprocess is launched. Monitoring stops when ANY
+        of the monitored PIDs exits — this is treated as a normal finish and
+        all results collected up to that point are returned.
+
+        Invalid/non-existent PIDs are silently filtered out. If no valid PIDs
+        remain at startup, returns immediately with exit_status -1.
+
+        Args:
+            pids (list[int]): List of process IDs to monitor.
+
+        Returns:
+            dict: Raw results containing hardware metrics and monitoring data.
+                  Same format as benchmark_command() output, but with:
+                  - std_out: None (no subprocess output to capture)
+                  - err_out: None
+                  - target_process_pid: list of valid PIDs that were monitored
+        """
+        self._setup_benchmarker()
+        self._init_shared_dict()
+        self.live = live
+        self.streaming_mode = streaming_mode
+
+        if self.live or self.streaming_mode:
+            self.update_interval = int(os.getenv('UPDATE_INTERVAL', 5))
+
+        # Validate PIDs: filter out non-existent processes
+        valid_pids = []
+        for pid in pids:
+            try:
+                p = psutil.Process(pid)
+                if p.is_running():
+                    valid_pids.append(pid)
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                print(f"PID {pid} is not valid or accessible, skipping")
+
+        if not valid_pids:
+            print("No valid PIDs to monitor")
+            self.shared_process_dict["exit_status"] = -1
+            self.shared_process_dict["std_out"] = None
+            self.shared_process_dict["err_out"] = f"No valid PIDs to monitor. Provided PIDs: {pids}"
+            self.shared_process_dict["terminated"] = False
+            return self.get_raw_results()
+
+        # Start the monitoring process
+        print("Starting monitoring processes")
+        hardware_usage_monitor = multiprocessing.Process(
+            target=self.collect_hardware_usage
+        )
+        hardware_usage_monitor.start()
+
+        # Signal the monitor with the list of PIDs (unblocks the spin-wait)
+        execution_start = current_milli_time()
+
+        if not self.shared_process_dict["skip_benchmarking"]:
+            self.shared_process_dict["target_process_pid"] = valid_pids  # list, not int
+
+        self.shared_process_dict["execution_start"] = execution_start
+
+        # Start the timer thread (same pattern as benchmark_command)
+        timeout_handler = TimeoutHandler(timeout=self.process_warning_timeout,
+                                         handler_type="Warning")
+        stop_flag = threading.Event()
+        timer_thread = threading.Thread(target=timeout_handler.timeout_handler_pids,
+                                        args=(valid_pids, stop_flag))
+        timer_thread.start()
+
+        # Wait for any PID to exit (replaces .communicate())
+        try:
+            self._wait_for_pid_exit(valid_pids)
+        except Exception as e:
+            if e.__class__.__name__ != 'TimeoutError':
+                raise
+
+            self.shared_process_dict['execution_end'] = current_milli_time()
+            self.shared_process_dict['exit_status'] = -1
+            self.shared_process_dict['terminated'] = True
+        else:
+            self.shared_process_dict['execution_end'] = current_milli_time()
+            self.shared_process_dict['exit_status'] = 0
+            self.shared_process_dict['terminated'] = False
+            self.shared_process_dict['std_out'] = None
+            self.shared_process_dict['err_out'] = None
+
+        print("Target PIDs monitoring finished")
+
+        # Terminate the timing warning thread
+        stop_flag.set()
+        timer_thread.join()
+        print('Timeout warning thread terminated')
+
+        # Wait for the monitoring processes to finish
+        hardware_usage_monitor.join()
+
+        print("Monitoring processes finished")
+
+        return self.get_raw_results()
+
+    def benchmark_system(self, live=False, streaming_mode=False):
+        """
+        Monitor whole-system hardware usage with no target process.
+
+        Collects system-wide CPU, memory, disk I/O, and network metrics.
+        No process is launched or attached. Runs indefinitely until the user
+        presses Ctrl+C, at which point results are returned.
+
+        Args:
+            live (bool): If True, flush metrics to CSV every UPDATE_INTERVAL seconds.
+            streaming_mode (bool): If True (requires live=True), also publish batches
+                                   to the configured AMQP queue.
+
+        Returns:
+            dict: Raw results containing system-wide metrics.
+                  Per-process metrics (cpu_percentages, memory_values, etc.) will
+                  contain zero-valued samples (no process was monitored).
+        """
+        self._setup_benchmarker()
+        self._init_shared_dict()
+        self.live = live
+        self.streaming_mode = streaming_mode
+
+        if self.live or self.streaming_mode:
+            self.update_interval = int(os.getenv('UPDATE_INTERVAL', 5))
+
+        # Start the monitoring process — skip the PID spin-wait
+        print("Starting system monitoring (press Ctrl+C to stop)")
+        hardware_usage_monitor = multiprocessing.Process(
+            target=self.collect_hardware_usage,
+            kwargs={"system_only": True}
+        )
+        hardware_usage_monitor.start()
+
+        self.shared_process_dict["execution_start"] = current_milli_time()
+
+        # Block until user presses Ctrl+C
+        try:
+            while True:
+                time.sleep(self.interval)
+        except KeyboardInterrupt:
+            print("\nCtrl+C received — stopping system monitoring")
+
+        self.shared_process_dict["execution_end"] = current_milli_time()
+        self.shared_process_dict["exit_status"] = 0
+        self.shared_process_dict["terminated"] = False
+        self.shared_process_dict["std_out"] = None
+        self.shared_process_dict["err_out"] = None
+
+        # Wait for the monitoring process to finish its current sample and flush
+        hardware_usage_monitor.join()
+
+        print("System monitoring finished")
+        return self.get_raw_results()
+
+    def benchmark_hybrid(self, pids=None, containers=None, live=False, streaming_mode=False):
+        """
+        Benchmark host processes (PIDs) and Docker containers concurrently inside a single sampling loop.
+
+        Container metrics accumulate directly into standard PID accumulators (cpu_percentages, memory_values, io_values).
+
+        Args:
+            pids (list[int], optional): List of host process IDs to monitor.
+            containers (list[str|docker.models.containers.Container], optional): Containers to monitor.
+            live (bool): If True, flush metrics to CSV every UPDATE_INTERVAL seconds.
+            streaming_mode (bool): If True, publish batches to configured AMQP queue.
+
+        Returns:
+            dict: Raw results containing unified process and container metrics logged per tick.
+        """
+        if pids is None:
+            pids = []
+        if containers is None:
+            containers = []
+
+        self._setup_benchmarker()
+        self._init_shared_dict()
+        self.live = live
+        self.streaming_mode = streaming_mode
+
+        if self.live or self.streaming_mode:
+            self.update_interval = int(os.getenv('UPDATE_INTERVAL', 5))
+
+        valid_pids = []
+        for pid in pids:
+            try:
+                p = psutil.Process(pid)
+                if p.is_running():
+                    valid_pids.append(pid)
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                print(f"PID {pid} is not valid or accessible, skipping")
+
+        print("Starting unified single-loop hardware monitoring")
+        hardware_usage_monitor = multiprocessing.Process(
+            target=self.collect_hardware_usage,
+            kwargs={"system_only": False, "target_containers": containers}
+        )
+        hardware_usage_monitor.start()
+
+        execution_start = current_milli_time()
+        if valid_pids:
+            self.shared_process_dict["target_process_pid"] = valid_pids
+        else:
+            self.shared_process_dict["target_process_pid"] = -1
+
+        self.shared_process_dict["execution_start"] = execution_start
+
+        if valid_pids:
+            timeout_handler = TimeoutHandler(timeout=self.process_warning_timeout, handler_type="Warning")
+            stop_flag = threading.Event()
+            timer_thread = threading.Thread(
+                target=timeout_handler.timeout_handler_pids,
+                args=(valid_pids, stop_flag)
+            )
+            timer_thread.start()
+
+            try:
+                self._wait_for_pid_exit(valid_pids)
+            except Exception as e:
+                if e.__class__.__name__ != 'TimeoutError':
+                    raise
+                self.shared_process_dict['execution_end'] = current_milli_time()
+                self.shared_process_dict['exit_status'] = -1
+                self.shared_process_dict['terminated'] = True
+            else:
+                self.shared_process_dict['execution_end'] = current_milli_time()
+                self.shared_process_dict['exit_status'] = 0
+                self.shared_process_dict['terminated'] = False
+
+            stop_flag.set()
+            timer_thread.join()
+            hardware_usage_monitor.join()
+        else:
+            try:
+                while True:
+                    time.sleep(self.interval)
+            except KeyboardInterrupt:
+                print("\nMonitoring stopped by user.")
+
+            self.shared_process_dict["execution_end"] = current_milli_time()
+            self.shared_process_dict["exit_status"] = 0
+            hardware_usage_monitor.terminate()
+            hardware_usage_monitor.join()
+
+        return self.get_raw_results()
+
+    def _wait_for_pid_exit(self, pids):
+        """
+        Poll a list of PIDs until any one exits, or timeout is reached.
+
+        Args:
+            pids (list[int]): PIDs to monitor.
+
+        Raises:
+            TimeoutError: If process_timeout is exceeded.
+        """
+        start_time = time.time()
+        processes = {}
+        for pid in pids:
+            try:
+                processes[pid] = psutil.Process(pid)
+            except psutil.NoSuchProcess:
+                # PID already gone — treat as normal exit
+                return
+
+        while True:
+            for pid, proc in processes.items():
+                try:
+                    if not proc.is_running():
+                        print(f"PID {pid} has exited")
+                        return
+                    if proc.status() == psutil.STATUS_ZOMBIE:
+                        print(f"PID {pid} is zombie, treating as exited")
+                        return
+                except psutil.NoSuchProcess:
+                    print(f"PID {pid} no longer exists")
+                    return
+
+            # Check timeout
+            elapsed = time.time() - start_time
+            if elapsed >= self.process_timeout:
+                raise TimeoutError(
+                    f"PID monitoring exceeded timeout of {self.process_timeout}s"
+                )
+
+            time.sleep(self.interval)
+
+    def _init_metrics(self, system_only=False):
+        """Initialize a fresh metrics dict with empty deques."""
+        metrics = {
+            "sample_milliseconds": deque([]),
+            # System-wide metrics
+            "sys_cpu_times": deque([]),
+            "sys_cpu_percent": deque([]),
+            "sys_cpu_times_percent": deque([]),
+            "sys_cpu_stats": deque([]),
+            "sys_cpu_freq": deque([]),
+            "sys_virtual_memory": deque([]),
+            "sys_swap_memory": deque([]),
+            "sys_disk_io_counters": deque([]),
+            "sys_net_io_counters": deque([]),
+        }
+        if self.gpu_available:
+            metrics["sys_gpu"] = deque([])
+        if not system_only:
+            metrics.update({
+                "cpu_percentages": deque([]),
+                "memory_values": deque([]),
+                "io_values": deque([]),
+                "cpu_times": deque([]),
+                "ctx_switches": deque([]),
+                "num_threads": deque([]),
+                "num_fds": deque([]),
+                "nice": deque([]),
+                "ionice": deque([]),
+                "status": deque([]),
+                "gids": deque([]),
+                "uids": deque([]),
+                "ppid": deque([]),
+                "name": deque([]),
+                "cpu_num": deque([]),
+                "create_time": deque([]),
+                "terminal": deque([]),
+                "username": deque([]),
+            })
+            if self.gpu_available:
+                metrics["gpu_process"] = deque([])
+        return metrics
+
+    def collect_hardware_usage(self, system_only=False, target_containers=None):
+        ''' Collects the process resource usage of CPU, RAM and I/O counters '''
+        if target_containers is None:
+            target_containers = []
+
+        container_objs = []
+        for c_ref in target_containers:
+            try:
+                if isinstance(c_ref, str):
+                    c_obj = self.docker_client.containers.get(c_ref)
+                else:
+                    c_obj = c_ref
+                container_objs.append(c_obj)
+            except Exception as e:
+                print(f"Container {c_ref} not accessible: {e}")
+
+        container_states = {}
+
+        # Wait for the process to start (skipped in system-only or container-only mode)
+        if not system_only and not container_objs:
+            while self.shared_process_dict["target_process_pid"] == -1:
+                if self.shared_process_dict["skip_benchmarking"]:
+                    return
+
+        target_process_pid = self.shared_process_dict["target_process_pid"]
+
+
+        # Determine root processes based on mode:
+        # - PID mode: target_process_pid is a list of PIDs
+        # - Command mode: target_process_pid is a single int
+        if self.shared_process_dict["target_process_pid"] == -1:
+            root_processes = []
+        elif isinstance(target_process_pid, list):
+            root_processes = []
+            for pid in target_process_pid:
+                try:
+                    root_processes.append(psutil.Process(pid))
+                except psutil.NoSuchProcess:
+                    print(f"PID {pid} no longer exists at monitor start")
+            if not root_processes:
+                print("No valid processes to monitor")
+                return
+        else:
+            root_processes = [psutil.Process(target_process_pid)]
+
+        # GPU init — availability already checked in __init__, just open handles here
+        gpu_handles = []
+        if self.gpu_available:
+            try:
+                pynvml.nvmlInit()
+                gpu_count = pynvml.nvmlDeviceGetCount()
+                gpu_handles = [pynvml.nvmlDeviceGetHandleByIndex(i) for i in range(gpu_count)]
+                print(f"GPU monitoring enabled: {gpu_count} device(s) found")
+            except pynvml.NVMLError as e:
+                print(f"GPU monitoring disabled: {e}")
+
+        metrics = self._init_metrics(system_only=system_only)
+
+        monitoring_process_children_set = set()
+        monitoring_process_children = []
+
+        last_data_exportation = time.time()
+
+        connection, channel = None, None
+        amqp_buffer = []
+        if self.streaming_mode:
+            connection, channel = self._connect_to_AMQP()
+
+        while True:
+            # Exit condition: break if any root process exited or exit_status was set
+            if self._target_process_exited():
+                break
+
+            any_root_exited = False
+            for p in root_processes:
+                if not p.is_running():
+                    any_root_exited = True
+                    break
+            if any_root_exited:
+                break
+
+            try:
+                # Initialize accumulators for this sample
+                cpu_percentage = 0
+                cpu_time_data = {'user': 0, 'system': 0, 'iowait': 0}
+                memory_data = {
+                    'rss': 0, 'uss': 0, 'vms': 0, 'shared': 0, 'text': 0,
+                    'lib': 0, 'data': 0, 'dirty': 0, 'pss': 0, 'swap': 0
+                }
+                io_data = {
+                    'read_chars': 0, 'write_chars': 0, 'read_bytes': 0,
+                    'write_bytes': 0, 'read_count': 0, 'write_count': 0
+                }
+                ctx_switches_data = {'voluntary': 0, 'involuntary': 0}
+                num_threads_data = 0
+                num_fds_data = 0
+                nice_data = 0
+                total_process_count = 0
+                status_data = []
+                ionice_data = []
+                gids_data = []
+                uids_data = []
+                ppid_data = []
+                name_data = []
+                cpu_num_data = []
+                create_time_data = []
+                terminal_data = []
+                username_data = []
+
+                # Collect from each root process and its children
+                for p in root_processes:
+                    if not p.is_running():
+                        continue
+
+                    # Use oneshot to cache the values of each Process.function() called multiple times
+                    with p.oneshot():
+                        # CPU metrics
+                        cpu_percentage += call_attr_safe(p, 'cpu_percent', 0)
+                        cpu_time_info = call_attr_safe(p, 'cpu_times')
+                        cpu_time_data['user'] += getattr(cpu_time_info, 'user', 0)
+                        cpu_time_data['system'] += getattr(cpu_time_info, 'system', 0)
+                        cpu_time_data['iowait'] += getattr(cpu_time_info, 'iowait', 0)
+
+                        # Memory metrics - expanded
+                        mem_info = call_attr_safe(p, 'memory_full_info')
+                        for key in memory_data:
+                            memory_data[key] += getattr(mem_info, key, 0)
+
+                        # I/O metrics
+                        io_data = add_dict_values(io_data, self._read_io(p))
+
+                        # Context switches
+                        ctw_switches_info = call_attr_safe(p, 'num_ctx_switches')
+                        ctx_switches_data['voluntary'] += getattr(ctw_switches_info, 'voluntary', 0)
+                        ctx_switches_data['involuntary'] += getattr(ctw_switches_info, 'involuntary', 0)
+
+                        # Number of threads
+                        num_threads_data += call_attr_safe(p, 'num_threads', 0)
+
+                        # Number of file descriptors
+                        num_fds_data += call_attr_safe(p, 'num_fds', 0)
+
+                        # Process priority
+                        nice_data += call_attr_safe(p, 'nice', 0)
+                        total_process_count += 1
+
+                        # Not-aggregated process metrics
+                        status_data.append(call_attr_safe(p, 'status'))
+                        if not self.exclude_non_aggregated:
+                            ionice_data.append(ionice_to_dict(call_attr_safe(p, 'ionice')))
+                            gids_data.append(call_attr_safe(p, 'gids', default=None, as_dict=True))
+                            uids_data.append(call_attr_safe(p, 'uids', default=None, as_dict=True))
+                            ppid_data.append(call_attr_safe(p, 'ppid'))
+                            name_data.append(call_attr_safe(p, 'name'))
+                            cpu_num_data.append(call_attr_safe(p, 'cpu_num', None))
+                            create_time_data.append(call_attr_safe(p, 'create_time'))
+                            terminal_data.append(call_attr_safe(p, 'terminal'))
+                            username_data.append(call_attr_safe(p, 'username'))
+
+                        # Process children metrics aggregation
+                        current_children = p.children(recursive=True)
+                        for child in current_children:
+                            if child in monitoring_process_children_set:
+                                # Accessing the child directly does not seem to work,
+                                # instead access the first instance of the child stored in the list.
+                                index_child = monitoring_process_children.index(child)
+                                target_child_process = monitoring_process_children[index_child]
+
+                                with target_child_process.oneshot():
+                                    if not target_child_process.is_running():
+                                        continue
+
+                                    # Aggregate child CPU percentage
+                                    cpu_percentage += call_attr_safe(target_child_process, 'cpu_percent', 0)
+
+                                    # Aggregate child CPU times
+                                    child_cpu_time = call_attr_safe(target_child_process, 'cpu_times')
+                                    child_cpu_time = remove_dict_keys(child_cpu_time._asdict(), ['children_user', 'children_system'])
+                                    cpu_time_data = add_dict_values(cpu_time_data, child_cpu_time)
+
+                                    # Aggregate child Memory times
+                                    child_mem_info = call_attr_safe(target_child_process, 'memory_full_info')
+                                    for key in memory_data:
+                                        memory_data[key] += getattr(child_mem_info, key, 0)
+
+                                    # Aggregate child I/O times
+                                    io_data = add_dict_values(io_data, self._read_io(target_child_process))
+
+                                    # Aggregate child context switches
+                                    child_ctx_switches_data = call_attr_safe(
+                                        target_child_process,
+                                        'num_ctx_switches', {'voluntary': 0, 'involuntary': 0}
+                                    )
+                                    child_ctx_switches_data = get_dict_safe(child_ctx_switches_data)
+                                    ctx_switches_data = add_dict_values(ctx_switches_data, child_ctx_switches_data)
+
+                                    # Aggregate child number of threads
+                                    num_threads_data += call_attr_safe(target_child_process, 'num_threads', 0)
+
+                                    # Aggregate child number of file descriptors
+                                    num_fds_data += call_attr_safe(target_child_process, 'num_fds', 0)
+
+                                    # Aggregate child process priority
+                                    nice_data += call_attr_safe(target_child_process, 'nice', 0)
+                                    total_process_count += 1
+
+                                    # Append non-aggregated metrics
+                                    status_data.append(call_attr_safe(target_child_process, 'status'))
+                                    if not self.exclude_non_aggregated:
+                                        ionice_data.append(ionice_to_dict(call_attr_safe(target_child_process, 'ionice')))
+                                        gids_data.append(call_attr_safe(target_child_process, 'gids'))
+                                        uids_data.append(call_attr_safe(target_child_process, 'uids'))
+                                        ppid_data.append(call_attr_safe(target_child_process, 'ppid'))
+                                        name_data.append(call_attr_safe(target_child_process, 'name'))
+                                        cpu_num_data.append(call_attr_safe(target_child_process, 'cpu_num'))
+                                        create_time_data.append(call_attr_safe(target_child_process, 'create_time'))
+                                        terminal_data.append(call_attr_safe(target_child_process, 'terminal'))
+                                        username_data.append(call_attr_safe(target_child_process, 'username'))
+                            else:
+                                # Add children not already in our monitoring_process_children
+                                monitoring_process_children_set.add(child)
+                                monitoring_process_children.append(child)
+
+                timestamp = current_milli_time()
+
+                # Accumulate container resource usage directly into unified metric accumulators
+                for c_obj in container_objs:
+                    c_name = getattr(c_obj, "name", "container").replace("/", "_")
+                    c_prev_state = container_states.get(c_name)
+                    c_m, new_state = self.sample_container_tick(c_obj, c_prev_state)
+                    container_states[c_name] = new_state
+
+                    cpu_percentage += c_m["cpu_percent"]
+
+                    cpu_time_data['user'] += c_m["user_sec"]
+                    cpu_time_data['system'] += c_m["sys_sec"]
+
+                    memory_data['rss'] += c_m["mem_rss"]
+                    memory_data['vms'] += c_m["mem_vms"]
+                    memory_data['shared'] += c_m["mem_cache"]
+                    memory_data['swap'] += c_m["mem_swap"]
+                    memory_data['active_anon'] += c_m["mem_active_anon"]
+                    memory_data['inactive_anon'] += c_m["mem_inactive_anon"]
+                    memory_data['active_file'] += c_m["mem_active_file"]
+                    memory_data['inactive_file'] += c_m["mem_inactive_file"]
+                    memory_data['pgfault'] += c_m["mem_pgfault"]
+                    memory_data['pgmajfault'] += c_m["mem_pgmajfault"]
+
+                    io_data['read_bytes'] += c_m["io_read_bytes"]
+                    io_data['write_bytes'] += c_m["io_write_bytes"]
+                    io_data['read_count'] += c_m["io_read_ops"]
+                    io_data['write_count'] += c_m["io_write_ops"]
+                    io_data['read_chars'] += c_m["io_read_bytes"]
+                    io_data['write_chars'] += c_m["io_write_bytes"]
+
+                    num_threads_data += c_m["num_threads"]
+                    num_fds_data += c_m["num_fds"]
+                    ctx_switches_data['voluntary'] += c_m["voluntary_ctx"]
+                    ctx_switches_data['involuntary'] += c_m["involuntary_ctx"]
+
+
+                metrics["sample_milliseconds"].append(timestamp)
+                if not system_only:
+                    metrics["cpu_percentages"].append(cpu_percentage)
+                    metrics["memory_values"].append(memory_data)
+                    metrics["io_values"].append(io_data)
+
+                    metrics["cpu_times"].append(cpu_time_data)
+                    metrics["ctx_switches"].append(ctx_switches_data)
+                    metrics["num_threads"].append(num_threads_data)
+                    metrics["num_fds"].append(num_fds_data)
+                    metrics["nice"].append(nice_data / max(total_process_count, 1))  # Mean Nice
+                    metrics["status"].append(status_data)
+                    if not self.exclude_non_aggregated:
+                        metrics["ionice"].append(ionice_data)
+                        metrics["gids"].append(gids_data)
+                        metrics["uids"].append(uids_data)
+                        metrics["ppid"].append(ppid_data)
+                        metrics["name"].append(name_data)
+                        metrics["cpu_num"].append(cpu_num_data)
+                        metrics["create_time"].append(create_time_data)
+                        metrics["terminal"].append(terminal_data)
+                        metrics["username"].append(username_data)
+
+                # System-wide metrics (not per-process)
+                sys_cpu_times_info = psutil.cpu_times(percpu=False)
+                metrics["sys_cpu_times"].append({
+                    'user': getattr(sys_cpu_times_info, 'user', 0),
+                    'nice': getattr(sys_cpu_times_info, 'nice', 0),
+                    'system': getattr(sys_cpu_times_info, 'system', 0),
+                    'idle': getattr(sys_cpu_times_info, 'idle', 0),
+                    'iowait': getattr(sys_cpu_times_info, 'iowait', 0),
+                    'irq': getattr(sys_cpu_times_info, 'irq', 0),
+                    'softirq': getattr(sys_cpu_times_info, 'softirq', 0),
+                    'steal': getattr(sys_cpu_times_info, 'steal', 0),
+                    'guest': getattr(sys_cpu_times_info, 'guest', 0),
+                    'guest_nice': getattr(sys_cpu_times_info, 'guest_nice', 0),
+                })
+
+                metrics["sys_cpu_percent"].append(psutil.cpu_percent(interval=None, percpu=False))
+
+                sys_cpu_times_percent_info = psutil.cpu_times_percent(interval=None, percpu=False)
+                metrics["sys_cpu_times_percent"].append({
+                    'user': getattr(sys_cpu_times_percent_info, 'user', 0),
+                    'nice': getattr(sys_cpu_times_percent_info, 'nice', 0),
+                    'system': getattr(sys_cpu_times_percent_info, 'system', 0),
+                    'idle': getattr(sys_cpu_times_percent_info, 'idle', 0),
+                    'iowait': getattr(sys_cpu_times_percent_info, 'iowait', 0),
+                    'irq': getattr(sys_cpu_times_percent_info, 'irq', 0),
+                    'softirq': getattr(sys_cpu_times_percent_info, 'softirq', 0),
+                    'steal': getattr(sys_cpu_times_percent_info, 'steal', 0),
+                    'guest': getattr(sys_cpu_times_percent_info, 'guest', 0),
+                    'guest_nice': getattr(sys_cpu_times_percent_info, 'guest_nice', 0),
+                })
+
+                sys_cpu_stats_info = psutil.cpu_stats()
+                metrics["sys_cpu_stats"].append({
+                    'ctx_switches': getattr(sys_cpu_stats_info, 'ctx_switches', 0),
+                    'interrupts': getattr(sys_cpu_stats_info, 'interrupts', 0),
+                    'soft_interrupts': getattr(sys_cpu_stats_info, 'soft_interrupts', 0),
+                    'syscalls': getattr(sys_cpu_stats_info, 'syscalls', 0),
+                })
+
+                sys_cpu_freq_info = psutil.cpu_freq(percpu=False)
+                metrics["sys_cpu_freq"].append({
+                    'current': getattr(sys_cpu_freq_info, 'current', 0),
+                    'min': getattr(sys_cpu_freq_info, 'min', 0),
+                    'max': getattr(sys_cpu_freq_info, 'max', 0),
+                } if sys_cpu_freq_info else {})
+
+                sys_vmem_info = psutil.virtual_memory()
+                metrics["sys_virtual_memory"].append({
+                    'total': getattr(sys_vmem_info, 'total', 0),
+                    'available': getattr(sys_vmem_info, 'available', 0),
+                    'percent': getattr(sys_vmem_info, 'percent', 0),
+                    'used': getattr(sys_vmem_info, 'used', 0),
+                    'free': getattr(sys_vmem_info, 'free', 0),
+                    'active': getattr(sys_vmem_info, 'active', 0),
+                    'inactive': getattr(sys_vmem_info, 'inactive', 0),
+                    'buffers': getattr(sys_vmem_info, 'buffers', 0),
+                    'cached': getattr(sys_vmem_info, 'cached', 0),
+                    'shared': getattr(sys_vmem_info, 'shared', 0),
+                    'slab': getattr(sys_vmem_info, 'slab', 0),
+                })
+
+                sys_swap_info = psutil.swap_memory()
+                metrics["sys_swap_memory"].append({
+                    'total': getattr(sys_swap_info, 'total', 0),
+                    'used': getattr(sys_swap_info, 'used', 0),
+                    'free': getattr(sys_swap_info, 'free', 0),
+                    'percent': getattr(sys_swap_info, 'percent', 0),
+                    'sin': getattr(sys_swap_info, 'sin', 0),
+                    'sout': getattr(sys_swap_info, 'sout', 0),
+                })
+
+                sys_disk_io_info = psutil.disk_io_counters(perdisk=False)
+                metrics["sys_disk_io_counters"].append({
+                    'read_count': getattr(sys_disk_io_info, 'read_count', 0),
+                    'write_count': getattr(sys_disk_io_info, 'write_count', 0),
+                    'read_bytes': getattr(sys_disk_io_info, 'read_bytes', 0),
+                    'write_bytes': getattr(sys_disk_io_info, 'write_bytes', 0),
+                    'read_time': getattr(sys_disk_io_info, 'read_time', 0),
+                    'write_time': getattr(sys_disk_io_info, 'write_time', 0),
+                } if sys_disk_io_info else {})
+
+                sys_net_io_info = psutil.net_io_counters(pernic=False)
+                metrics["sys_net_io_counters"].append({
+                    'bytes_sent': getattr(sys_net_io_info, 'bytes_sent', 0),
+                    'bytes_recv': getattr(sys_net_io_info, 'bytes_recv', 0),
+                    'packets_sent': getattr(sys_net_io_info, 'packets_sent', 0),
+                    'packets_recv': getattr(sys_net_io_info, 'packets_recv', 0),
+                    'errin': getattr(sys_net_io_info, 'errin', 0),
+                    'errout': getattr(sys_net_io_info, 'errout', 0),
+                    'dropin': getattr(sys_net_io_info, 'dropin', 0),
+                    'dropout': getattr(sys_net_io_info, 'dropout', 0),
+                } if sys_net_io_info else {})
+
+                # GPU metrics — aggregated across all devices into a single dict per sample
+                if self.gpu_available:
+                    pid_set = set()
+                    if not system_only:
+                        pid_set = {p.pid for p in root_processes if p.is_running()}
+                        pid_set.update(c.pid for c in monitoring_process_children)
+
+                    # System-wide accumulators
+                    sys_gpu_util_sum = 0
+                    sys_gpu_mem_util_sum = 0
+                    sys_gpu_mem_used = 0
+                    sys_gpu_mem_free = 0
+                    sys_gpu_mem_total = 0
+                    sys_gpu_power_w = 0
+                    sys_gpu_clock_mhz = 0
+                    active_gpu_count = 0
+
+                    # Per-process accumulators
+                    gpu_proc_mem_used = 0
+                    gpu_proc_sm_util = 0
+                    gpu_proc_mem_util = 0
+
+                    for handle in gpu_handles:
+                        try:
+                            util = pynvml.nvmlDeviceGetUtilizationRates(handle)
+                            mem = pynvml.nvmlDeviceGetMemoryInfo(handle)
+                            sys_gpu_util_sum += util.gpu
+                            sys_gpu_mem_util_sum += util.memory
+                            sys_gpu_mem_used += mem.used
+                            sys_gpu_mem_free += mem.free
+                            sys_gpu_mem_total += mem.total
+                            active_gpu_count += 1
+                            try:
+                                sys_gpu_power_w += pynvml.nvmlDeviceGetPowerUsage(handle) / 1000.0
+                            except pynvml.NVMLError:
+                                pass
+                            try:
+                                sys_gpu_clock_mhz += pynvml.nvmlDeviceGetClockInfo(handle, pynvml.NVML_CLOCK_GRAPHICS)
+                            except pynvml.NVMLError:
+                                pass
+
+                            # Per-process GPU metrics — aggregate across all monitored PIDs+children
+                            if not system_only and pid_set:
+                                try:
+                                    compute_procs = pynvml.nvmlDeviceGetComputeRunningProcesses(handle)
+                                    graphics_procs = pynvml.nvmlDeviceGetGraphicsRunningProcesses(handle)
+                                    all_gpu_procs = {p.pid: p.usedGpuMemory for p in compute_procs + graphics_procs}
+
+                                    # timeStamp=0 returns all samples since last query
+                                    try:
+                                        proc_util_list = pynvml.nvmlDeviceGetProcessUtilization(handle, 0)
+                                        proc_util_map = {p.pid: p for p in proc_util_list}
+                                    except pynvml.NVMLError:
+                                        proc_util_map = {}
+
+                                    for pid in pid_set:
+                                        if pid in all_gpu_procs:
+                                            gpu_proc_mem_used += all_gpu_procs[pid]
+                                        if pid in proc_util_map:
+                                            p_util = proc_util_map[pid]
+                                            gpu_proc_sm_util += getattr(p_util, 'smUtil', 0)
+                                            gpu_proc_mem_util += getattr(p_util, 'memUtil', 0)
+                                except pynvml.NVMLError as e:
+                                    print(f"GPU process error: {e}")
+
+                        except pynvml.NVMLError as e:
+                            print(f"GPU sample error: {e}")
+
+                    # Percentages averaged across GPUs; absolutes summed
+                    n = max(active_gpu_count, 1)
+                    metrics["sys_gpu"].append({
+                        'gpu_util_percent': sys_gpu_util_sum / n,
+                        'mem_util_percent': sys_gpu_mem_util_sum / n,
+                        'mem_used': sys_gpu_mem_used,
+                        'mem_free': sys_gpu_mem_free,
+                        'mem_total': sys_gpu_mem_total,
+                        'power_w': sys_gpu_power_w,
+                        'clock_mhz': sys_gpu_clock_mhz / n,
+                    })
+                    if not system_only and pid_set:
+                        metrics["gpu_process"].append({
+                            'mem_used': gpu_proc_mem_used,
+                            'sm_util': gpu_proc_sm_util / n,
+                            'mem_util': gpu_proc_mem_util / n,
+                        })
+
+            except psutil.NoSuchProcess:
+                # The process might end while we are measuring resources
+                print('No such process')
+            except psutil.AccessDenied:
+                print('Access Denied ... Printing once is OK')
+            # except Exception as e: # TODO: Catch general exceptions
+            #     pass
+
+            time.sleep(self.interval)
+
+            # Periodic export (triggered if live CSV export or AMQP streaming is enabled)
+            if (self.live or self.streaming_mode) and time.time() - last_data_exportation >= self.update_interval:
+                if self.live:
+                    self._export_live_csv(metrics)
+                if self.streaming_mode:
+                    connection, channel = self._send_metrics_to_AMQP(connection, channel, metrics, amqp_buffer)
+                metrics = self._init_metrics(system_only=system_only)
+                last_data_exportation = time.time()
+
+        if not (self.live or self.streaming_mode):
+            for key in metrics:
+                self.shared_process_dict[key] = metrics[key]
+        elif metrics["sample_milliseconds"]:
+            if self.live:
+                self._export_live_csv(metrics)
+            if self.streaming_mode:
+                connection, channel = self._send_metrics_to_AMQP(connection, channel, metrics, amqp_buffer)
+
+        if self.streaming_mode:
+            if amqp_buffer:
+                connection, channel = self._send_metrics_to_AMQP(connection, channel, {}, amqp_buffer)
+            if connection is not None:
+                try:
+                    connection.close()
+                except Exception:
+                    pass
+
+
+        self.shared_process_dict["cpu_count"] = psutil.cpu_count()
+
+        if self.gpu_available:
+            try:
+                pynvml.nvmlShutdown()
+            except pynvml.NVMLError:
+                pass
+
+        return
+
+    def collect_network_usage(self):
+        '''' Placeholder: Collects the network usage of the target process '''
+        pass  # pylint: disable=unnecessary-pass
+
+    def plot_statistics(self):
+        """
+        Plot performance statistics and metrics for a monitored process.
+
+        Creates visualizations for CPU usage, memory usage, and I/O statistics.
+        Prints basic metrics like duration, average CPU usage, max memory usage
+        and total I/O bytes.
+
+        Returns:
+            None. Displays plots using matplotlib.
+        """
+
+        exit_status = self.shared_process_dict['exit_status']
+        terminated = self.shared_process_dict['terminated']
+        outdata = self.shared_process_dict['std_out']
+        errdata = self.shared_process_dict['err_out']
+        execution_start = self.shared_process_dict['execution_start']
+        execution_end = self.shared_process_dict['execution_end']
+        timestamps_ms = self.shared_process_dict['sample_milliseconds']
+        cpu_percentages = self.shared_process_dict['cpu_percentages']
+        memory_values = self.shared_process_dict['memory_values']
+        io_values = self.shared_process_dict['io_values']
+
+        # TODO: Get the data from get statistics full and dont recalculate them here.
+        statistics = self.get_statistics_full()
+
+        print('\n\nTarget process info:')
+        print('Exit status:', exit_status)
+        print(f'Stdout: \n{outdata}')
+        print(f'Stderr: \n{errdata}')
+
+        if exit_status != 0:
+            if terminated:
+                print(
+                    'Target process execution terminated, '
+                    f'because it exceeded the timeout limit: {self.process_timeout}s'
+                )
+            else:
+                print('Target process execution failed')
+            return
+
+        timestamps_s = [k/1000 for k in timestamps_ms]
+        cpu_percentages_norm = [k/psutil.cpu_count() for k in cpu_percentages]
+        memory_values_rss_mb = [k['rss']/(1024*1024) for k in memory_values]
+        memory_values_uss_mb = [k['uss']/(1024*1024) for k in memory_values]
+        io_values_final_mb = {key: value / (1024*1024) for key, value in io_values[-1].items()}
+
+        # Print metrics
+        print('\nMetrics:')
+        print(f'Process duration: {(execution_end - execution_start)/1000} s')
+        print(f'Average CPU usage: {np.mean(cpu_percentages_norm)}%')
+        print(f'Max RSS memory usage: {np.max(memory_values_rss_mb)} MB')
+        print(f'Max USS memory usage: {np.max(memory_values_uss_mb)} MB')
+        print(f"Total bytes read: {io_values_final_mb['read_chars']} MB")
+        print(f"Total bytes write: {io_values_final_mb['write_chars']} MB")
+        print(f"Disk bytes read: {io_values_final_mb['read_bytes']} MB")
+        print(f"Disk bytes write: {io_values_final_mb['write_bytes']} MB")
+
+        legend_properties = {'weight':'bold'}
+
+        # Plot CPU percentages
+        plt.figure()
+        plt.plot(timestamps_s, cpu_percentages_norm, color='#8da0cb', linestyle='-',
+             marker=None, linewidth=2, label='Timeseries')
+        plt.plot(timestamps_s, moving_average(cpu_percentages_norm, math.ceil(len(timestamps_s)/20)),
+             color='#fc8d62', linestyle='-', marker=None, linewidth=2, label='Moving Average')
+        plt.axhline(y=np.mean(cpu_percentages_norm), color='#66c2a5', linestyle='--',
+                marker=None, linewidth=2, label=f'Average = {np.mean(cpu_percentages_norm):.2f}')
+        plt.ylim(0, 100)
+        plt.ylabel("CPU usage (percent %)", weight='bold', fontsize=14)
+        plt.xlabel("Time (s)", weight='bold', fontsize=14)
+        plt.title("CPU usage", weight='bold', fontsize=20)
+        plt.legend(prop=legend_properties)
+        plt.grid(True)
+        # plt.show()
+
+        # Plot Memory usage
+        plt.figure()
+        plt.plot(timestamps_s, memory_values_rss_mb, marker='None', linestyle='-',
+             label='RSS memory', linewidth=2, color='#8da0cb')
+        plt.plot(timestamps_s, statistics['timeseries']['memory_values_rss_mb_moving_avg'],
+             color='#fc8d62', linestyle='-', marker=None, linewidth=2, label='RSS Moving Average')
+        plt.plot(timestamps_s, memory_values_uss_mb, marker='None', linestyle='-',
+             label='USS memory', linewidth=2, color='#66c2a5')
+        plt.plot(timestamps_s, statistics['timeseries']['memory_values_uss_mb_moving_avg'],
+             color='#dc3545', linestyle='-', marker=None, linewidth=2, label='USS Moving Average')
+        plt.axhline(y=np.mean(memory_values_rss_mb), linestyle='--',
+                label=f'Average = {np.mean(memory_values_rss_mb):.2f}', color='#851c22')
+        plt.axhline(y=np.mean(memory_values_uss_mb), linestyle='--',
+                label=f'Average = {np.mean(memory_values_uss_mb):.2f}', color='#e9967a')
+        plt.xlabel("Time (s)", weight='bold', fontsize=14)
+        plt.ylabel("Memory usage (MB)", weight='bold', fontsize=14)
+        plt.title("Memory usage", weight='bold', fontsize=20)
+        plt.legend(prop=legend_properties)
+        plt.grid(True)
+        # plt.show()
+
+        # Plot I/O Counters usage
+        _, ax1 = plt.subplots()
+
+        ax1.plot(timestamps_s, [k['read_bytes']/(1024*1024) for k in io_values],
+             marker='None', linestyle='-', label='Disk read bytes',
+             linewidth=2, color='#ef5675')
+        ax1.plot(timestamps_s, [k['write_bytes']/(1024*1024) for k in io_values],
+             marker='None', linestyle='-', label='Disk write bytes',
+             linewidth=2, color='#ffa600')
+        ax1.set_ylabel("Disk Read/Write (MB)", color='#ffa600', weight='bold', fontsize=14)
+        ax1.tick_params(axis='y', labelcolor='#ffa600')
+
+        ax2 = ax1.twinx()
+        ax2.plot(timestamps_s, [k['read_chars']/(1024*1024) for k in io_values],
+             marker='None', linestyle='-', label='Total read bytes',
+             linewidth=2, color='#003f5c')
+        ax2.plot(timestamps_s, [k['write_chars']/(1024*1024) for k in io_values],
+             marker='None', linestyle='-', label='Total write bytes',
+             linewidth=2, color='#7a5195')
+        ax2.set_ylabel("Total Read/Write (MB)", color='#003f5c', weight='bold', fontsize=14)
+        ax2.tick_params(axis='y', labelcolor='#003f5c')
+
+        lines, labels = ax1.get_legend_handles_labels()
+        lines2, labels2 = ax2.get_legend_handles_labels()
+
+        ax1.set_xlabel("Time (s)", weight='bold', fontsize=14)
+        plt.title("I/O Statistics (cumulative)", weight='bold', fontsize=20)
+        plt.grid(True)
+        plt.legend(lines + lines2, labels + labels2, loc='upper left', prop=legend_properties)
+        # plt.show()
+
+        # Plot I/O moving averages
+        _, ax1 = plt.subplots()
+
+        ax1.plot(timestamps_s, statistics['timeseries']['disk_read_mb_moving_avg'],
+             marker='None', linestyle='-', label='Disk read bytes', linewidth=2, color='#ef5675')
+        ax1.plot(timestamps_s, statistics['timeseries']['disk_write_mb_moving_avg'],
+             marker='None', linestyle='-', label='Disk write bytes', linewidth=2, color='#ffa600')
+        ax1.set_ylabel("Disk Read/Write (MB)", color='#ffa600', weight='bold', fontsize=14)
+        ax1.tick_params(axis='y', labelcolor='#ffa600')
+
+        ax2 = ax1.twinx()
+        ax2.plot(timestamps_s, statistics['timeseries']['total_read_mb_moving_avg'],
+             marker='None', linestyle='-', label='Total read bytes', linewidth=2, color='#003f5c')
+        ax2.plot(timestamps_s, statistics['timeseries']['total_write_mb_moving_avg'],
+             marker='None', linestyle='-', label='Total write bytes', linewidth=2, color='#7a5195')
+        ax2.set_ylabel("Total Read/Write (MB)", color='#003f5c', weight='bold', fontsize=14)
+        ax2.tick_params(axis='y', labelcolor='#003f5c')
+
+        lines, labels = ax1.get_legend_handles_labels()
+        lines2, labels2 = ax2.get_legend_handles_labels()
+
+        ax1.set_xlabel("Time (s)", weight='bold', fontsize=14)
+        plt.title("I/O Statistics (moving average)", weight='bold', fontsize=20)
+        plt.grid(True)
+        plt.legend(lines + lines2, labels + labels2, loc='upper left', prop=legend_properties)
+        plt.show()
+
+    def get_statistics_full(self) -> dict:
+        """
+        Returns an object with the results data and their aggregations.
+
+        ...
+
+        Returns
+        ----------
+        - statistics : dict : A dictionary containing processed data categorized into
+          three sub-dictionaries:
+            - raw : dict : A dictionary containing the raw data generated by the analyzer.
+            - timeseries : dict : A dictionary containing metrics and timeseries of the data.
+            - numericals : dict : A dictionary containing numerical metrics of the data.
+        '''
+
+        """
+
+        statistics = {
+            'raw': self.get_raw_results(),
+            'timeseries': {
+                'timestamps_s': [],
+                'cpu_percentages_norm': [],
+                'cpu_percentages_moving_avg': [],
+                'memory_values_rss_mb': [],
+                'memory_values_rss_mb_moving_avg': [],
+                'memory_values_uss_mb': [],
+                'memory_values_uss_mb_moving_avg': [],
+                'disk_read_mb': [],
+                'disk_read_mb_moving_avg': [],
+                'disk_write_mb': [],
+                'disk_write_mb_moving_avg': [],
+                'total_read_mb': [],
+                'total_read_mb_moving_avg': [],
+                'total_write_mb': [],
+                'total_write_mb_moving_avg': []
+            },
+            'numericals': {
+                'execution_time': 0,
+                'cpu_avg': 0,
+                'memory_max_rss_mb': 0,
+                'memory_max_uss_mb': 0,
+                'disk_read_mb': 0,
+                'disk_write_mb': 0,
+                'total_read_mb': 0,
+                'total_write_mb': 0,
+            },
+            'metadata': self.get_metadata()
+        }
+
+        execution_start = self.shared_process_dict['execution_start']
+        execution_end = self.shared_process_dict['execution_end']
+        timestamps_ms = self.shared_process_dict['sample_milliseconds']
+        cpu_percentages = self.shared_process_dict['cpu_percentages']
+        memory_values = self.shared_process_dict['memory_values']
+        io_values = self.shared_process_dict['io_values']
+
+        # Timeseries
+        statistics['timeseries']['timestamps_s'] = [k/1000 for k in timestamps_ms]
+        statistics['timeseries']['cpu_percentages_norm'] = [k/psutil.cpu_count() for k in cpu_percentages]
+        statistics['timeseries']['memory_values_rss_mb'] = [k['rss']/(1024*1024) for k in memory_values]
+        statistics['timeseries']['memory_values_uss_mb'] = [k['uss']/(1024*1024) for k in memory_values]
+        statistics['timeseries']['disk_read_mb'] = [k['read_bytes']/(1024*1024) for k in io_values]
+        statistics['timeseries']['disk_write_mb'] = [k['write_bytes']/(1024*1024) for k in io_values]
+        statistics['timeseries']['total_read_mb'] = [k['read_chars']/(1024*1024) for k in io_values]
+        statistics['timeseries']['total_write_mb'] = [k['write_chars']/(1024*1024) for k in io_values]
+
+        window_size = math.ceil(len(statistics['timeseries']['timestamps_s'])/20)
+        statistics['timeseries']['cpu_percentages_moving_avg'] = moving_average(
+            statistics['timeseries']['cpu_percentages_norm'], window_size)
+        statistics['timeseries']['memory_values_rss_mb_moving_avg'] = moving_average(
+            statistics['timeseries']['memory_values_rss_mb'], window_size)
+        statistics['timeseries']['memory_values_uss_mb_moving_avg'] = moving_average(
+            statistics['timeseries']['memory_values_uss_mb'], window_size)
+        statistics['timeseries']['disk_read_mb_moving_avg'] = moving_average(
+            statistics['timeseries']['disk_read_mb'], window_size)
+        statistics['timeseries']['disk_write_mb_moving_avg'] = moving_average(
+            statistics['timeseries']['disk_write_mb'], window_size)
+        statistics['timeseries']['total_read_mb_moving_avg'] = moving_average(
+            statistics['timeseries']['total_read_mb'], window_size)
+        statistics['timeseries']['total_write_mb_moving_avg'] = moving_average(
+            statistics['timeseries']['total_write_mb'], window_size)
+
+        # Numericals
+        io_values_temp = {key: value / (1024*1024) for key, value in io_values[-1].items()}
+
+        statistics['numericals']['execution_time'] = (execution_end - execution_start)/1000
+        statistics['numericals']['cpu_avg'] = np.mean(statistics['timeseries']['cpu_percentages_norm'])
+        statistics['numericals']['memory_max_rss_mb'] = np.max(statistics['timeseries']['memory_values_rss_mb'])
+        statistics['numericals']['memory_max_uss_mb'] = np.max(statistics['timeseries']['memory_values_uss_mb'])
+        statistics['numericals']['total_read_mb'] = io_values_temp['read_chars']
+        statistics['numericals']['total_write_mb'] = io_values_temp['write_chars']
+        statistics['numericals']['disk_read_mb'] = io_values_temp['read_bytes']
+        statistics['numericals']['disk_write_mb'] = io_values_temp['write_bytes']
+
+        return statistics
+
+    def get_statistics_basic(self, with_raw = False) -> dict:
+        """
+        Returns an object with the results' basic data.
+
+        ...
+
+        Returns
+        ----------
+        - statistics : dict : A dictionary containing processed data categorized into
+          two sub-dictionaries:
+            - timeseries : dict : A dictionary containing timeseries of the data.
+            - numericals : dict : A dictionary containing numerical metrics of the data.
+        """
+
+        statistics = {
+            'timeseries': {
+                'timestamps_s': [],
+                'cpu_percentages_norm': [],
+                'memory_values_rss_mb': [],
+                'memory_values_uss_mb': [],
+            },
+            'numericals': {
+                'execution_time': 0,
+                'cpu_avg': 0,
+                'memory_max_rss_mb': 0,
+                'memory_max_uss_mb': 0,
+                'disk_read_mb': 0,
+                'disk_write_mb': 0,
+                'total_read_mb': 0,
+                'total_write_mb': 0,
+            },
+            'metadata': self.get_metadata()
+        }
+
+        # WARNING: 'raw' field, should only be for data gathering
+        # information served in 'raw' should NOT be used in the frontend
+        if with_raw:
+            statistics['raw'] = self.get_raw_results()
+
+        execution_start = self.shared_process_dict['execution_start']
+        execution_end = self.shared_process_dict['execution_end']
+        timestamps_ms = self.shared_process_dict['sample_milliseconds']
+        cpu_percentages = self.shared_process_dict['cpu_percentages']
+        memory_values = self.shared_process_dict['memory_values']
+        io_values = self.shared_process_dict['io_values']
+
+        # Timeseries
+        statistics['timeseries']['timestamps_s'] = [k/1000 for k in timestamps_ms]
+        statistics['timeseries']['cpu_percentages_norm'] = [k/psutil.cpu_count() for k in cpu_percentages]
+        statistics['timeseries']['memory_values_rss_mb'] = [k['rss']/(1024*1024) for k in memory_values]
+        statistics['timeseries']['memory_values_uss_mb'] = [k['uss']/(1024*1024) for k in memory_values]
+
+        # Numericals
+        io_values_temp = {key: value / (1024*1024) for key, value in io_values[-1].items()}
+
+        statistics['numericals']['execution_time'] = (execution_end - execution_start)/1000
+        statistics['numericals']['cpu_avg'] = np.mean(statistics['timeseries']['cpu_percentages_norm'])
+        statistics['numericals']['memory_max_rss_mb'] = np.max(statistics['timeseries']['memory_values_rss_mb'])
+        statistics['numericals']['memory_max_uss_mb'] = np.max(statistics['timeseries']['memory_values_uss_mb'])
+        statistics['numericals']['total_read_mb'] = io_values_temp['read_chars']
+        statistics['numericals']['total_write_mb'] = io_values_temp['write_chars']
+        statistics['numericals']['disk_read_mb'] = io_values_temp['read_bytes']
+        statistics['numericals']['disk_write_mb'] = io_values_temp['write_bytes']
+
+        return statistics
+
+    def _target_process_exited(self):
+        return self.shared_process_dict['exit_status'] is not None
+
+    def _setup_benchmarker(self):
+        ''' Setup the benchmarker environment '''
+
+        print('Setting up the benchmarker environment')
+        os.makedirs(os.path.join(self.cwd, 'results'), exist_ok=True)
+
+    def _read_io(self, p):
+        """
+        Reads I/O statistics for a given process.
+
+        Attempts to use psutil's io_counters() first, then falls back to
+        reading /proc/{pid}/io on Linux systems if that fails.
+
+        Parameters
+        ----------
+        p : psutil.Process
+            The target process
+
+        Returns
+        -------
+        tuple
+            Contains (read_chars, write_chars, read_bytes, write_bytes,
+            read_count, write_count)
+        """
+
+        try:
+            io_counters = call_attr_safe(p, 'io_counters')
+            return {
+                'read_chars': getattr(io_counters, 'read_chars'),
+                'write_chars': getattr(io_counters, 'write_chars'),
+                'read_bytes': getattr(io_counters, 'read_bytes'),
+                'write_bytes': getattr(io_counters, 'write_bytes'),
+                'read_count': getattr(io_counters, 'read_count'),
+                'write_count': getattr(io_counters, 'write_count')
+                }
+        except Exception: # pylint: disable=broad-except
+            try:
+                with open(f'/proc/{p.pid}/io', 'rb') as f:
+                    io_data = f.read().decode().strip().split('\n')
+                    io_dict = dict(line.split(': ') for line in io_data)
+                    return {
+                        'read_chars': int(io_dict.get('char', 0)), # gVisor has char instead of rchar
+                        'write_chars': int(io_dict.get('wchar', 0)),
+                        'read_bytes': int(io_dict.get('read_bytes', 0)),
+                        'write_bytes': int(io_dict.get('write_bytes', 0)),
+                        'read_count': int(io_dict.get('syscr', 0)),
+                        'write_count': int(io_dict.get('syscw', 0))
+                    }
+            except Exception: # pylint: disable=broad-except
+                return {
+                    'read_chars': 0, 'write_chars': 0, 'read_bytes': 0,
+                    'write_bytes': 0, 'read_count': 0, 'write_count': 0
+                }
+
+    def get_raw_results(self):
+        """
+        Extract and convert raw monitoring data from shared process dictionary.
+
+        Converts deque objects to lists for JSON serialization while preserving
+        all collected performance metrics and process information.
+
+        Returns:
+            dict: Raw monitoring data with all metrics as serializable lists
+        """
+        results = dict(self.shared_process_dict.copy())
+        results["sample_milliseconds"] = list(results["sample_milliseconds"])
+        results["cpu_percentages"] = list(results["cpu_percentages"])
+        results["memory_values"] = list(results["memory_values"])
+        results["io_values"] = list(results["io_values"])
+        results["cpu_times"] = list(results.get("cpu_times", []))
+        results["ctx_switches"] = list(results.get("ctx_switches", []))
+        results["num_threads"] = list(results.get("num_threads", []))
+        results["num_fds"] = list(results.get("num_fds", []))
+        results["nice"] = list(results.get("nice", []))
+        results["status"] = list(results.get("status", []))
+        results["ionice"] = list(results.get("ionice", []))
+        results["gids"] = list(results.get("gids", []))
+        results["uids"] = list(results.get("uids", []))
+        results["ppid"] = list(results.get("ppid", []))
+        results["name"] = list(results.get("name", []))
+        results["cpu_num"] = list(results.get("cpu_num", []))
+        results["create_time"] = list(results.get("create_time", []))
+        results["terminal"] = list(results.get("terminal", []))
+        results["username"] = list(results.get("username", []))
+
+        # System-wide metrics
+        results["sys_cpu_times"] = list(results.get("sys_cpu_times", []))
+        results["sys_cpu_percent"] = list(results.get("sys_cpu_percent", []))
+        results["sys_cpu_times_percent"] = list(results.get("sys_cpu_times_percent", []))
+        results["sys_cpu_stats"] = list(results.get("sys_cpu_stats", []))
+        results["sys_cpu_freq"] = list(results.get("sys_cpu_freq", []))
+        results["sys_virtual_memory"] = list(results.get("sys_virtual_memory", []))
+        results["sys_swap_memory"] = list(results.get("sys_swap_memory", []))
+        results["sys_disk_io_counters"] = list(results.get("sys_disk_io_counters", []))
+        results["sys_net_io_counters"] = list(results.get("sys_net_io_counters", []))
+        if self.gpu_available:
+            results["sys_gpu"] = list(results.get("sys_gpu", []))
+            results["gpu_process"] = list(results.get("gpu_process", []))
+
+        return results
+
+    def get_metadata(self):
+        """
+        Retrieves a copy of the shared process dictionary with specific entries removed.
+        This method creates a copy of the `shared_process_dict` and removes the entries
+        for "sample_milliseconds", "cpu_percentages", "memory_values", and "io_values".
+        The resulting dictionary is returned.
+        Returns:
+            dict: A copy of the shared process dictionary with specific entries removed.
+        """
+
+        keys = ["target_process_pid", "execution_start", "execution_end", "exit_status",
+                "std_out", "err_out", "terminated", "skip_benchmarking"]
+
+        metadata_dict = {key: self.shared_process_dict[key] for key in keys}
+
+        return metadata_dict
+
+    def _export_live_csv(self, metrics):
+        """
+        Export monitoring data to a CSV file.
+
+        Takes a metrics dict (same structure as shared_process_dict, with deque/list values)
+        and appends the data as flat CSV rows to '{self.cwd}/results/live_metrics.csv'.
+        If the CSV file does not exist, it is created with a header row.
+
+        Keys are discovered dynamically from the metrics dict.
+        Dict-type elements are flattened into individual columns (e.g., memory_values_rss).
+        List/dict-type non-scalar elements are serialized as JSON strings.
+
+        Args:
+            metrics (dict): Dict of {key: deque/list} pairs with the monitoring data to write.
+        """
+        csv_path = os.path.join(self.cwd, 'results', 'live_metrics.csv')
+        os.makedirs(os.path.join(self.cwd, 'results'), exist_ok=True)
+
+        # Use sample_milliseconds to determine row count
+        samples = list(metrics.get("sample_milliseconds", []))
+        if not samples:
+            return  # No new data
+
+        num_rows = len(samples)
+        metric_keys = list(metrics.keys())
+
+        # Build snapshot as lists from the metrics
+        snapshot = {key: list(metrics[key]) for key in metric_keys}
+
+        # Classify each key by inspecting the first element:
+        #   - dict element  → flatten into key_subkey columns
+        #   - scalar (int/float/str) → single column
+        #   - list/other    → single column, serialized as JSON
+        header = []
+        column_specs = []  # list of (key, type, sub_keys_or_None)
+
+        for key in metric_keys:
+            data = snapshot[key]
+            if not data:
+                header.append(key)
+                column_specs.append((key, 'scalar', None))
+                continue
+
+            first = data[0]
+            if isinstance(first, dict):
+                sub_keys = list(first.keys())
+                for sk in sub_keys:
+                    header.append(f'{key}_{sk}')
+                column_specs.append((key, 'dict', sub_keys))
+            elif isinstance(first, (int, float, str)):
+                header.append(key)
+                column_specs.append((key, 'scalar', None))
+            else:
+                # list or other complex type → JSON
+                header.append(key)
+                column_specs.append((key, 'json', None))
+
+        # Write header only if file does not exist yet
+        write_header = not os.path.exists(csv_path)
+
+        with open(csv_path, 'a', newline='') as f:
+            writer = csv.writer(f)
+            if write_header:
+                writer.writerow(header)
+
+            for i in range(num_rows):
+                row = []
+                for key, col_type, sub_keys in column_specs:
+                    data = snapshot[key]
+                    if i >= len(data):
+                        if col_type == 'dict':
+                            row.extend(['' for _ in sub_keys])
+                        else:
+                            row.append('')
+                    elif col_type == 'dict':
+                        val = data[i]
+                        row.extend([val.get(sk, '') for sk in sub_keys])
+                    elif col_type == 'scalar':
+                        row.append(data[i])
+                    else:  # json
+                        row.append(json.dumps(data[i]))
+                writer.writerow(row)
+
+    def _connect_to_AMQP(self):
+        try:
+            self.amqp_url = os.environ.get('AMQP_URL')
+            self.queue_name = os.environ.get('QUEUE_NAME')
+            if not self.amqp_url or not self.queue_name:
+                print("AMQP connection skipped: AMQP_URL or QUEUE_NAME environment variable not set")
+                return None, None
+            params = pika.URLParameters(self.amqp_url)
+            params.heartbeat = 10
+            params.blocked_connection_timeout = 5
+            connection = pika.BlockingConnection(params)
+            channel = connection.channel()
+            channel.queue_declare(queue=self.queue_name, durable=True)
+            print("Successfully connected to AMQP server")
+            return connection, channel
+        except pika.exceptions.AMQPConnectionError as e:
+            print(f"Failed to connect to AMQP server: {e}")
+            return None, None
+        except Exception as e:
+            print(f"Unexpected error during AMQP connection attempt: {e}")
+            return None, None
+
+    def _send_metrics_to_AMQP(self, connection, channel, metrics, amqp_buffer, max_buffer_size=1000):
+        # Buffer current sample metrics if provided
+        if metrics:
+            serialized_metrics = json.dumps({k: list(v) for k, v in metrics.items() if v})
+            amqp_buffer.append(serialized_metrics)
+
+        # Enforce max buffer size to prevent memory leaks during long outages
+        if len(amqp_buffer) > max_buffer_size:
+            overflow = len(amqp_buffer) - max_buffer_size
+            del amqp_buffer[:overflow]
+            print(f"AMQP buffer limit reached ({max_buffer_size}). Dropped {overflow} oldest sample(s).")
+
+        # Auto-reconnect if connection/channel handle is missing or closed
+        if connection is None or channel is None or getattr(connection, "is_closed", True) or getattr(channel, "is_closed", True):
+            connection, channel = self._connect_to_AMQP()
+
+        # If connected, publish cached metric chunks in FIFO order
+        if connection and channel and getattr(channel, "is_open", False):
+            try:
+                while amqp_buffer:
+                    item = amqp_buffer[0]
+                    channel.basic_publish(
+                        exchange='',
+                        routing_key=self.queue_name,
+                        body=item,
+                        properties=pika.BasicProperties(delivery_mode=2)
+                    )
+                    amqp_buffer.pop(0)  # Pop from buffer only after successful publish
+            except Exception as e:
+                print(f"AMQP publish failed ({len(amqp_buffer)} metric chunk(s) cached in buffer): {e}")
+                try:
+                    if connection and getattr(connection, "is_open", False):
+                        connection.close()
+                except Exception:
+                    pass
+                connection, channel = None, None
+
+        return connection, channel
+
+
+    def load_docker_results(self, results_folder_path, analysis_id):
+        """
+        Load Docker benchmark results from JSON files.
+
+        Args:
+            results_folder_path (str): Path to the folder containing the result files.
+            analysis_id (str): Unique identifier for the analysis.
+
+        Returns:
+            tuple: (success (bool), result (dict), statistics (dict), metadata (dict))
+        """
+
+        success = False
+
+        try:
+            with open(os.path.join(results_folder_path, f'result-{analysis_id}.json'), 'r') as f:
+                result = json.load(f)
+            with open(os.path.join(results_folder_path, f'statistics-{analysis_id}.json'), 'r') as f:
+                statistics = json.load(f)
+            with open(os.path.join(results_folder_path, f'metadata-{analysis_id}.json'), 'r') as f:
+                metadata = json.load(f)
+
+            success = True
+            return success, result, statistics, metadata
+        except Exception:
+            return success, {}, {}, {}
+
+def main() -> None:
+    """
+    Main function to run the benchmarker in Docker mode.
+
+    This function serves as the entry point for the benchmarker when executed in docker.
+    It initializes and executes the Benchmarker to analyze a Python 3 script. Finally,
+    it saves the results-<analysis_id>.json, statistics-<analysis_id>.json, and
+    metadata-<analysis_id>.json files in the specified results folder.
+
+    Environment Variables Required:
+    - ANALYSIS_ID: A unique identifier for the analysis.
+    - EXPERIMENT_WORKDIR: The relative (to Dockerfile WORKDIR) working directory path for
+        the experiment, i.e., the execution folder (e.g. ./code_runner/).
+    - REQUIREMENTS_FILE: The path to the requirements file for the experiment,
+        relative to the working directory.
+    - EXPERIMENT_FILE: The path to the experiment file to be benchmarked,
+        relative to the working directory.
+    - RESULTS_FOLDER: The folder where the results, statistics, and metadata will be saved,
+        relative to the working directory.
+    """
+
+    ANALYSIS_ID = os.getenv('ANALYSIS_ID')
+    EXPERIMENT_WORKDIR = os.getenv('EXPERIMENT_WORKDIR')
+    REQUIREMENTS_FILE = os.getenv('REQUIREMENTS_FILE')
+    EXPERIMENT_FILE = os.getenv('EXPERIMENT_FILE')
+    RESULTS_FOLDER = os.getenv('RESULTS_FOLDER')
+    LANGUAGE = os.getenv('LANGUAGE')
+    PROCESS_TIMEOUT = int(os.getenv('PROCESS_TIMEOUT'))
+    PROCESS_WARNING_TIMEOUT = int(os.getenv('PROCESS_WARNING_TIMEOUT'))
+
+    bm = Benchmarker(interval=0.1, cwd=EXPERIMENT_WORKDIR, ishost=False, process_timeout=PROCESS_TIMEOUT,
+                     process_warning_timeout=PROCESS_WARNING_TIMEOUT)
+    result = bm.benchmark_script(LANGUAGE, EXPERIMENT_FILE, REQUIREMENTS_FILE)
+    if result.get('exit_status') == -1:
+        return
+    statistics = bm.get_statistics_basic(with_raw=True)
+    metadata = bm.get_metadata()
+
+    os.makedirs(RESULTS_FOLDER, exist_ok=True)
+
+    with open(os.path.join(RESULTS_FOLDER, f'result-{ANALYSIS_ID}.json'), 'w') as f:
+        json.dump(result, f, indent=4)
+    with open(os.path.join(RESULTS_FOLDER, f'statistics-{ANALYSIS_ID}.json'), 'w') as f:
+        json.dump(statistics, f, indent=4)
+    with open(os.path.join(RESULTS_FOLDER, f'metadata-{ANALYSIS_ID}.json'), 'w') as f:
+        json.dump(metadata, f, indent=4)
+
+if __name__ == "__main__":
+    main()
