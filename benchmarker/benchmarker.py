@@ -69,6 +69,7 @@ class Benchmarker(DockerManager):
         self.process_timeout = process_timeout
         self.process_warning_timeout = process_warning_timeout
         self.exclude_non_aggregated = exclude_non_aggregated
+        self.save_to_file = True
         self.live = False
         self.update_interval = None
         self.streaming_mode = False
@@ -315,7 +316,7 @@ class Benchmarker(DockerManager):
 
         return run_success, dockerfile_path, results_folder_path, container_logs, container_metrics
 
-    def benchmark_script(self, language, main_script, requirements_file, env_vars=None, live=False, streaming_mode=False):
+    def benchmark_script(self, language, main_script, requirements_file, env_vars=None, save_to_file=True, streaming_mode=False):
         """
         Benchmarks a Python 3 script by creating a virtual environment,
         installing the required packages, and executing the script or
@@ -326,7 +327,7 @@ class Benchmarker(DockerManager):
             language (str): The name of the language the main script is written.
             main_script (str): The path to the main script to be benchmarked.
             requirements_file (str, optional): The path to the requirements-dependencies  file.
-            live (bool): If True, flush metrics to CSV periodically.
+            save_to_file (bool): If True, flush metrics to CSV periodically.
             streaming_mode (bool): If True, publish metrics to AMQP queue periodically.
 
         Returns:
@@ -368,7 +369,7 @@ class Benchmarker(DockerManager):
         elif command is None:
             self.shared_process_dict['err_out'] = "Command is NONE"
         else:
-            results = self.benchmark_command(command, env_vars, live=live, streaming_mode=streaming_mode)
+            results = self.benchmark_command(command, env_vars, save_to_file=save_to_file, streaming_mode=streaming_mode)
 
         if language == 'python':
             venv_installer.remove_venv()
@@ -385,13 +386,13 @@ class Benchmarker(DockerManager):
                 os.remove(Rprofile_path)
         return results
 
-    def benchmark_command(self, command, env_vars=None, live=False, streaming_mode=False):
+    def benchmark_command(self, command, env_vars=None, save_to_file=True, streaming_mode=False):
         """
         Benchmark a shell command by monitoring its hardware usage and execution metrics.
 
         Args:
             command (str): The shell command to benchmark, e.g. 'python3 script.py'
-            live (bool): If True, flush metrics to CSV periodically.
+            save_to_file (bool): If True, flush metrics to CSV periodically.
             streaming_mode (bool): If True, publish metrics to AMQP queue periodically.
 
         Returns:
@@ -405,9 +406,9 @@ class Benchmarker(DockerManager):
         if env_vars is None:
             env_vars = {}
 
-        self.live = live
+        self.save_to_file = save_to_file
         self.streaming_mode = streaming_mode
-        if self.live or self.streaming_mode:
+        if self.save_to_file or self.streaming_mode:
             self.update_interval = int(os.getenv('UPDATE_INTERVAL', 5))
 
         self._setup_benchmarker()
@@ -489,7 +490,7 @@ class Benchmarker(DockerManager):
 
         return self.get_raw_results()
 
-    def benchmark_pids(self, pids, live=False, streaming_mode=False):
+    def benchmark_pids(self, pids, save_to_file=True, streaming_mode=False):
         """
         Benchmark externally-running processes by attaching to their PIDs.
 
@@ -503,20 +504,18 @@ class Benchmarker(DockerManager):
 
         Args:
             pids (list[int]): List of process IDs to monitor.
+            save_to_file (bool): If True, save CSV metrics to file.
+            streaming_mode (bool): If True, stream metrics to AMQP.
 
         Returns:
             dict: Raw results containing hardware metrics and monitoring data.
-                  Same format as benchmark_command() output, but with:
-                  - std_out: None (no subprocess output to capture)
-                  - err_out: None
-                  - target_process_pid: list of valid PIDs that were monitored
         """
         self._setup_benchmarker()
         self._init_shared_dict()
-        self.live = live
+        self.save_to_file = save_to_file
         self.streaming_mode = streaming_mode
 
-        if self.live or self.streaming_mode:
+        if self.save_to_file or self.streaming_mode:
             self.update_interval = int(os.getenv('UPDATE_INTERVAL', 5))
 
         # Validate PIDs: filter out non-existent processes
@@ -552,37 +551,16 @@ class Benchmarker(DockerManager):
 
         self.shared_process_dict["execution_start"] = execution_start
 
-        # Start the timer thread (same pattern as benchmark_command)
-        timeout_handler = TimeoutHandler(timeout=self.process_warning_timeout,
-                                         handler_type="Warning")
-        stop_flag = threading.Event()
-        timer_thread = threading.Thread(target=timeout_handler.timeout_handler_pids,
-                                        args=(valid_pids, stop_flag))
-        timer_thread.start()
-
         # Wait for any PID to exit (replaces .communicate())
-        try:
-            self._wait_for_pid_exit(valid_pids)
-        except Exception as e:
-            if e.__class__.__name__ != 'TimeoutError':
-                raise
+        self._wait_for_pid_exit(valid_pids)
 
-            self.shared_process_dict['execution_end'] = current_milli_time()
-            self.shared_process_dict['exit_status'] = -1
-            self.shared_process_dict['terminated'] = True
-        else:
-            self.shared_process_dict['execution_end'] = current_milli_time()
-            self.shared_process_dict['exit_status'] = 0
-            self.shared_process_dict['terminated'] = False
-            self.shared_process_dict['std_out'] = None
-            self.shared_process_dict['err_out'] = None
+        self.shared_process_dict['execution_end'] = current_milli_time()
+        self.shared_process_dict['exit_status'] = 0
+        self.shared_process_dict['terminated'] = False
+        self.shared_process_dict['std_out'] = None
+        self.shared_process_dict['err_out'] = None
 
         print("Target PIDs monitoring finished")
-
-        # Terminate the timing warning thread
-        stop_flag.set()
-        timer_thread.join()
-        print('Timeout warning thread terminated')
 
         # Wait for the monitoring processes to finish
         hardware_usage_monitor.join()
@@ -591,7 +569,7 @@ class Benchmarker(DockerManager):
 
         return self.get_raw_results()
 
-    def benchmark_system(self, live=False, streaming_mode=False):
+    def benchmark_system(self, save_to_file=True, streaming_mode=False):
         """
         Monitor whole-system hardware usage with no target process.
 
@@ -600,21 +578,18 @@ class Benchmarker(DockerManager):
         presses Ctrl+C, at which point results are returned.
 
         Args:
-            live (bool): If True, flush metrics to CSV every UPDATE_INTERVAL seconds.
-            streaming_mode (bool): If True (requires live=True), also publish batches
-                                   to the configured AMQP queue.
+            save_to_file (bool): If True, save CSV metrics to file.
+            streaming_mode (bool): If True, stream metrics to AMQP.
 
         Returns:
             dict: Raw results containing system-wide metrics.
-                  Per-process metrics (cpu_percentages, memory_values, etc.) will
-                  contain zero-valued samples (no process was monitored).
         """
         self._setup_benchmarker()
         self._init_shared_dict()
-        self.live = live
+        self.save_to_file = save_to_file
         self.streaming_mode = streaming_mode
 
-        if self.live or self.streaming_mode:
+        if self.save_to_file or self.streaming_mode:
             self.update_interval = int(os.getenv('UPDATE_INTERVAL', 5))
 
         # Start the monitoring process — skip the PID spin-wait
@@ -646,7 +621,7 @@ class Benchmarker(DockerManager):
         print("System monitoring finished")
         return self.get_raw_results()
 
-    def benchmark_hybrid(self, pids=None, containers=None, live=False, streaming_mode=False):
+    def benchmark_hybrid(self, pids=None, containers=None, save_to_file=True, streaming_mode=False):
         """
         Benchmark host processes (PIDs) and Docker containers concurrently inside a single sampling loop.
 
@@ -655,8 +630,8 @@ class Benchmarker(DockerManager):
         Args:
             pids (list[int], optional): List of host process IDs to monitor.
             containers (list[str|docker.models.containers.Container], optional): Containers to monitor.
-            live (bool): If True, flush metrics to CSV every UPDATE_INTERVAL seconds.
-            streaming_mode (bool): If True, publish batches to configured AMQP queue.
+            save_to_file (bool): If True, save CSV metrics to file.
+            streaming_mode (bool): If True, stream metrics to AMQP.
 
         Returns:
             dict: Raw results containing unified process and container metrics logged per tick.
@@ -668,10 +643,10 @@ class Benchmarker(DockerManager):
 
         self._setup_benchmarker()
         self._init_shared_dict()
-        self.live = live
+        self.save_to_file = save_to_file
         self.streaming_mode = streaming_mode
 
-        if self.live or self.streaming_mode:
+        if self.save_to_file or self.streaming_mode:
             self.update_interval = int(os.getenv('UPDATE_INTERVAL', 5))
 
         valid_pids = []
@@ -699,29 +674,12 @@ class Benchmarker(DockerManager):
         self.shared_process_dict["execution_start"] = execution_start
 
         if valid_pids:
-            timeout_handler = TimeoutHandler(timeout=self.process_warning_timeout, handler_type="Warning")
-            stop_flag = threading.Event()
-            timer_thread = threading.Thread(
-                target=timeout_handler.timeout_handler_pids,
-                args=(valid_pids, stop_flag)
-            )
-            timer_thread.start()
+            self._wait_for_pid_exit(valid_pids)
 
-            try:
-                self._wait_for_pid_exit(valid_pids)
-            except Exception as e:
-                if e.__class__.__name__ != 'TimeoutError':
-                    raise
-                self.shared_process_dict['execution_end'] = current_milli_time()
-                self.shared_process_dict['exit_status'] = -1
-                self.shared_process_dict['terminated'] = True
-            else:
-                self.shared_process_dict['execution_end'] = current_milli_time()
-                self.shared_process_dict['exit_status'] = 0
-                self.shared_process_dict['terminated'] = False
+            self.shared_process_dict['execution_end'] = current_milli_time()
+            self.shared_process_dict['exit_status'] = 0
+            self.shared_process_dict['terminated'] = False
 
-            stop_flag.set()
-            timer_thread.join()
             hardware_usage_monitor.join()
         else:
             try:
@@ -739,15 +697,11 @@ class Benchmarker(DockerManager):
 
     def _wait_for_pid_exit(self, pids):
         """
-        Poll a list of PIDs until any one exits, or timeout is reached.
+        Poll a list of PIDs until any one exits.
 
         Args:
             pids (list[int]): PIDs to monitor.
-
-        Raises:
-            TimeoutError: If process_timeout is exceeded.
         """
-        start_time = time.time()
         processes = {}
         for pid in pids:
             try:
@@ -768,13 +722,6 @@ class Benchmarker(DockerManager):
                 except psutil.NoSuchProcess:
                     print(f"PID {pid} no longer exists")
                     return
-
-            # Check timeout
-            elapsed = time.time() - start_time
-            if elapsed >= self.process_timeout:
-                raise TimeoutError(
-                    f"PID monitoring exceeded timeout of {self.process_timeout}s"
-                )
 
             time.sleep(self.interval)
 
@@ -1294,20 +1241,20 @@ class Benchmarker(DockerManager):
 
             time.sleep(self.interval)
 
-            # Periodic export (triggered if live CSV export or AMQP streaming is enabled)
-            if (self.live or self.streaming_mode) and time.time() - last_data_exportation >= self.update_interval:
-                if self.live:
+            # Periodic export (triggered if save_to_file or AMQP streaming is enabled)
+            if (self.save_to_file or self.streaming_mode) and time.time() - last_data_exportation >= self.update_interval:
+                if self.save_to_file:
                     self._export_live_csv(metrics)
                 if self.streaming_mode:
                     connection, channel = self._send_metrics_to_AMQP(connection, channel, metrics, amqp_buffer)
                 metrics = self._init_metrics(system_only=system_only)
                 last_data_exportation = time.time()
 
-        if not (self.live or self.streaming_mode):
+        if not (self.save_to_file or self.streaming_mode):
             for key in metrics:
                 self.shared_process_dict[key] = metrics[key]
         elif metrics["sample_milliseconds"]:
-            if self.live:
+            if self.save_to_file:
                 self._export_live_csv(metrics)
             if self.streaming_mode:
                 connection, channel = self._send_metrics_to_AMQP(connection, channel, metrics, amqp_buffer)

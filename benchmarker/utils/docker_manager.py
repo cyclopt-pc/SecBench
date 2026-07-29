@@ -269,7 +269,7 @@ class DockerManager:
 
 
 
-    def collect_container_metrics(self, container, interval=0.1, stop_event=None, output_folder=None):
+    def collect_container_metrics(self, container, interval=0.1, stop_event=None, output_folder=None, save_to_file=True):
         """
         Collect metrics from a running Docker container by reading cgroup v2 and
         /proc files directly — avoiding Docker SDK stats API overhead.
@@ -282,6 +282,7 @@ class DockerManager:
             interval (float): Sampling interval in seconds (default 0.1 = 100ms).
             stop_event (threading.Event): Optional event to signal when to stop.
             output_folder (str, optional): Folder where container_metrics.csv and .json are saved.
+            save_to_file (bool): Whether to save CSV/JSON metric files to local disk (default: True).
 
         Returns:
             dict: Collected metrics.
@@ -447,7 +448,7 @@ class DockerManager:
         }
 
         streaming_mode = getattr(self, "streaming_mode", False)
-        live_mode = getattr(self, "live", False)
+        save_to_file = getattr(self, "save_to_file", save_to_file)
         update_interval = getattr(self, "update_interval", 1.0) or 1.0
 
         connection, channel = None, None
@@ -538,7 +539,7 @@ class DockerManager:
                 metrics["container_pids_stats"]["current"].append(pids_current)
 
                 # Periodic live CSV export & AMQP streaming flush
-                if (streaming_mode or live_mode) and (time.time() - last_data_exportation >= update_interval):
+                if (streaming_mode or save_to_file) and (time.time() - last_data_exportation >= update_interval):
                     if streaming_mode and hasattr(self, "_send_metrics_to_AMQP"):
                         amqp_payload = {
                             "sample_milliseconds": [sample_ms],
@@ -549,7 +550,7 @@ class DockerManager:
                             "container_pids_current": [pids_current]
                         }
                         connection, channel = self._send_metrics_to_AMQP(connection, channel, amqp_payload, amqp_buffer)
-                    if live_mode and output_folder:
+                    if save_to_file and output_folder:
                         csv_path = os.path.join(output_folder, "container_metrics.csv")
                         save_csv(metrics, csv_path, append=True, start_idx=last_csv_idx)
                         last_csv_idx = len(metrics["timestamps_s"])
@@ -573,7 +574,8 @@ class DockerManager:
             except Exception:
                 pass
 
-        if output_folder:
+        # Final teardown flush of remaining samples
+        if save_to_file and output_folder:
             csv_path = os.path.join(output_folder, "container_metrics.csv")
             json_path = os.path.join(output_folder, "container_metrics.json")
             save_csv(metrics, csv_path, append=True, start_idx=last_csv_idx)
