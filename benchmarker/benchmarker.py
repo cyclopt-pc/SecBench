@@ -74,6 +74,7 @@ class Benchmarker(DockerManager):
         self.streaming_mode = False
         self.amqp_url = None
         self.queue_name = None
+        self.is_docker_exec = (execution_environment in ('docker', 'docker-gvisor')) or (not ishost)
 
         # Detect GPU availability once at construction time
         self.gpu_available = False
@@ -268,6 +269,7 @@ class Benchmarker(DockerManager):
             tuple: (dockerfile_path, results_folder_path, container_logs, container_metrics)
         """
 
+        self.is_docker_exec = True
         if env_vars is None:
             env_vars = {}
 
@@ -1102,98 +1104,99 @@ class Benchmarker(DockerManager):
                         metrics["terminal"].append(terminal_data)
                         metrics["username"].append(username_data)
 
-                # System-wide metrics (not per-process)
-                sys_cpu_times_info = psutil.cpu_times(percpu=False)
-                metrics["sys_cpu_times"].append({
-                    'user': getattr(sys_cpu_times_info, 'user', 0),
-                    'nice': getattr(sys_cpu_times_info, 'nice', 0),
-                    'system': getattr(sys_cpu_times_info, 'system', 0),
-                    'idle': getattr(sys_cpu_times_info, 'idle', 0),
-                    'iowait': getattr(sys_cpu_times_info, 'iowait', 0),
-                    'irq': getattr(sys_cpu_times_info, 'irq', 0),
-                    'softirq': getattr(sys_cpu_times_info, 'softirq', 0),
-                    'steal': getattr(sys_cpu_times_info, 'steal', 0),
-                    'guest': getattr(sys_cpu_times_info, 'guest', 0),
-                    'guest_nice': getattr(sys_cpu_times_info, 'guest_nice', 0),
-                })
+                # System-wide metrics (skipped when running Docker container execution)
+                if not self.is_docker_exec:
+                    sys_cpu_times_info = psutil.cpu_times(percpu=False)
+                    metrics["sys_cpu_times"].append({
+                        'user': getattr(sys_cpu_times_info, 'user', 0),
+                        'nice': getattr(sys_cpu_times_info, 'nice', 0),
+                        'system': getattr(sys_cpu_times_info, 'system', 0),
+                        'idle': getattr(sys_cpu_times_info, 'idle', 0),
+                        'iowait': getattr(sys_cpu_times_info, 'iowait', 0),
+                        'irq': getattr(sys_cpu_times_info, 'irq', 0),
+                        'softirq': getattr(sys_cpu_times_info, 'softirq', 0),
+                        'steal': getattr(sys_cpu_times_info, 'steal', 0),
+                        'guest': getattr(sys_cpu_times_info, 'guest', 0),
+                        'guest_nice': getattr(sys_cpu_times_info, 'guest_nice', 0),
+                    })
 
-                metrics["sys_cpu_percent"].append(psutil.cpu_percent(interval=None, percpu=False))
+                    metrics["sys_cpu_percent"].append(psutil.cpu_percent(interval=None, percpu=False))
 
-                sys_cpu_times_percent_info = psutil.cpu_times_percent(interval=None, percpu=False)
-                metrics["sys_cpu_times_percent"].append({
-                    'user': getattr(sys_cpu_times_percent_info, 'user', 0),
-                    'nice': getattr(sys_cpu_times_percent_info, 'nice', 0),
-                    'system': getattr(sys_cpu_times_percent_info, 'system', 0),
-                    'idle': getattr(sys_cpu_times_percent_info, 'idle', 0),
-                    'iowait': getattr(sys_cpu_times_percent_info, 'iowait', 0),
-                    'irq': getattr(sys_cpu_times_percent_info, 'irq', 0),
-                    'softirq': getattr(sys_cpu_times_percent_info, 'softirq', 0),
-                    'steal': getattr(sys_cpu_times_percent_info, 'steal', 0),
-                    'guest': getattr(sys_cpu_times_percent_info, 'guest', 0),
-                    'guest_nice': getattr(sys_cpu_times_percent_info, 'guest_nice', 0),
-                })
+                    sys_cpu_times_percent_info = psutil.cpu_times_percent(interval=None, percpu=False)
+                    metrics["sys_cpu_times_percent"].append({
+                        'user': getattr(sys_cpu_times_percent_info, 'user', 0),
+                        'nice': getattr(sys_cpu_times_percent_info, 'nice', 0),
+                        'system': getattr(sys_cpu_times_percent_info, 'system', 0),
+                        'idle': getattr(sys_cpu_times_percent_info, 'idle', 0),
+                        'iowait': getattr(sys_cpu_times_percent_info, 'iowait', 0),
+                        'irq': getattr(sys_cpu_times_percent_info, 'irq', 0),
+                        'softirq': getattr(sys_cpu_times_percent_info, 'softirq', 0),
+                        'steal': getattr(sys_cpu_times_percent_info, 'steal', 0),
+                        'guest': getattr(sys_cpu_times_percent_info, 'guest', 0),
+                        'guest_nice': getattr(sys_cpu_times_percent_info, 'guest_nice', 0),
+                    })
 
-                sys_cpu_stats_info = psutil.cpu_stats()
-                metrics["sys_cpu_stats"].append({
-                    'ctx_switches': getattr(sys_cpu_stats_info, 'ctx_switches', 0),
-                    'interrupts': getattr(sys_cpu_stats_info, 'interrupts', 0),
-                    'soft_interrupts': getattr(sys_cpu_stats_info, 'soft_interrupts', 0),
-                    'syscalls': getattr(sys_cpu_stats_info, 'syscalls', 0),
-                })
+                    sys_cpu_stats_info = psutil.cpu_stats()
+                    metrics["sys_cpu_stats"].append({
+                        'ctx_switches': getattr(sys_cpu_stats_info, 'ctx_switches', 0),
+                        'interrupts': getattr(sys_cpu_stats_info, 'interrupts', 0),
+                        'soft_interrupts': getattr(sys_cpu_stats_info, 'soft_interrupts', 0),
+                        'syscalls': getattr(sys_cpu_stats_info, 'syscalls', 0),
+                    })
 
-                sys_cpu_freq_info = psutil.cpu_freq(percpu=False)
-                metrics["sys_cpu_freq"].append({
-                    'current': getattr(sys_cpu_freq_info, 'current', 0),
-                    'min': getattr(sys_cpu_freq_info, 'min', 0),
-                    'max': getattr(sys_cpu_freq_info, 'max', 0),
-                } if sys_cpu_freq_info else {})
+                    sys_cpu_freq_info = psutil.cpu_freq(percpu=False)
+                    metrics["sys_cpu_freq"].append({
+                        'current': getattr(sys_cpu_freq_info, 'current', 0),
+                        'min': getattr(sys_cpu_freq_info, 'min', 0),
+                        'max': getattr(sys_cpu_freq_info, 'max', 0),
+                    } if sys_cpu_freq_info else {})
 
-                sys_vmem_info = psutil.virtual_memory()
-                metrics["sys_virtual_memory"].append({
-                    'total': getattr(sys_vmem_info, 'total', 0),
-                    'available': getattr(sys_vmem_info, 'available', 0),
-                    'percent': getattr(sys_vmem_info, 'percent', 0),
-                    'used': getattr(sys_vmem_info, 'used', 0),
-                    'free': getattr(sys_vmem_info, 'free', 0),
-                    'active': getattr(sys_vmem_info, 'active', 0),
-                    'inactive': getattr(sys_vmem_info, 'inactive', 0),
-                    'buffers': getattr(sys_vmem_info, 'buffers', 0),
-                    'cached': getattr(sys_vmem_info, 'cached', 0),
-                    'shared': getattr(sys_vmem_info, 'shared', 0),
-                    'slab': getattr(sys_vmem_info, 'slab', 0),
-                })
+                    sys_vmem_info = psutil.virtual_memory()
+                    metrics["sys_virtual_memory"].append({
+                        'total': getattr(sys_vmem_info, 'total', 0),
+                        'available': getattr(sys_vmem_info, 'available', 0),
+                        'percent': getattr(sys_vmem_info, 'percent', 0),
+                        'used': getattr(sys_vmem_info, 'used', 0),
+                        'free': getattr(sys_vmem_info, 'free', 0),
+                        'active': getattr(sys_vmem_info, 'active', 0),
+                        'inactive': getattr(sys_vmem_info, 'inactive', 0),
+                        'buffers': getattr(sys_vmem_info, 'buffers', 0),
+                        'cached': getattr(sys_vmem_info, 'cached', 0),
+                        'shared': getattr(sys_vmem_info, 'shared', 0),
+                        'slab': getattr(sys_vmem_info, 'slab', 0),
+                    })
 
-                sys_swap_info = psutil.swap_memory()
-                metrics["sys_swap_memory"].append({
-                    'total': getattr(sys_swap_info, 'total', 0),
-                    'used': getattr(sys_swap_info, 'used', 0),
-                    'free': getattr(sys_swap_info, 'free', 0),
-                    'percent': getattr(sys_swap_info, 'percent', 0),
-                    'sin': getattr(sys_swap_info, 'sin', 0),
-                    'sout': getattr(sys_swap_info, 'sout', 0),
-                })
+                    sys_swap_info = psutil.swap_memory()
+                    metrics["sys_swap_memory"].append({
+                        'total': getattr(sys_swap_info, 'total', 0),
+                        'used': getattr(sys_swap_info, 'used', 0),
+                        'free': getattr(sys_swap_info, 'free', 0),
+                        'percent': getattr(sys_swap_info, 'percent', 0),
+                        'sin': getattr(sys_swap_info, 'sin', 0),
+                        'sout': getattr(sys_swap_info, 'sout', 0),
+                    })
 
-                sys_disk_io_info = psutil.disk_io_counters(perdisk=False)
-                metrics["sys_disk_io_counters"].append({
-                    'read_count': getattr(sys_disk_io_info, 'read_count', 0),
-                    'write_count': getattr(sys_disk_io_info, 'write_count', 0),
-                    'read_bytes': getattr(sys_disk_io_info, 'read_bytes', 0),
-                    'write_bytes': getattr(sys_disk_io_info, 'write_bytes', 0),
-                    'read_time': getattr(sys_disk_io_info, 'read_time', 0),
-                    'write_time': getattr(sys_disk_io_info, 'write_time', 0),
-                } if sys_disk_io_info else {})
+                    sys_disk_io_info = psutil.disk_io_counters(perdisk=False)
+                    metrics["sys_disk_io_counters"].append({
+                        'read_count': getattr(sys_disk_io_info, 'read_count', 0),
+                        'write_count': getattr(sys_disk_io_info, 'write_count', 0),
+                        'read_bytes': getattr(sys_disk_io_info, 'read_bytes', 0),
+                        'write_bytes': getattr(sys_disk_io_info, 'write_bytes', 0),
+                        'read_time': getattr(sys_disk_io_info, 'read_time', 0),
+                        'write_time': getattr(sys_disk_io_info, 'write_time', 0),
+                    } if sys_disk_io_info else {})
 
-                sys_net_io_info = psutil.net_io_counters(pernic=False)
-                metrics["sys_net_io_counters"].append({
-                    'bytes_sent': getattr(sys_net_io_info, 'bytes_sent', 0),
-                    'bytes_recv': getattr(sys_net_io_info, 'bytes_recv', 0),
-                    'packets_sent': getattr(sys_net_io_info, 'packets_sent', 0),
-                    'packets_recv': getattr(sys_net_io_info, 'packets_recv', 0),
-                    'errin': getattr(sys_net_io_info, 'errin', 0),
-                    'errout': getattr(sys_net_io_info, 'errout', 0),
-                    'dropin': getattr(sys_net_io_info, 'dropin', 0),
-                    'dropout': getattr(sys_net_io_info, 'dropout', 0),
-                } if sys_net_io_info else {})
+                    sys_net_io_info = psutil.net_io_counters(pernic=False)
+                    metrics["sys_net_io_counters"].append({
+                        'bytes_sent': getattr(sys_net_io_info, 'bytes_sent', 0),
+                        'bytes_recv': getattr(sys_net_io_info, 'bytes_recv', 0),
+                        'packets_sent': getattr(sys_net_io_info, 'packets_sent', 0),
+                        'packets_recv': getattr(sys_net_io_info, 'packets_recv', 0),
+                        'errin': getattr(sys_net_io_info, 'errin', 0),
+                        'errout': getattr(sys_net_io_info, 'errout', 0),
+                        'dropin': getattr(sys_net_io_info, 'dropin', 0),
+                        'dropout': getattr(sys_net_io_info, 'dropout', 0),
+                    } if sys_net_io_info else {})
 
                 # GPU metrics — aggregated across all devices into a single dict per sample
                 if self.gpu_available:

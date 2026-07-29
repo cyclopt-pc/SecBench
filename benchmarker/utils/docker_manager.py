@@ -39,33 +39,33 @@ import json
 import docker
 from jinja2 import Environment, FileSystemLoader
 
-def save_csv(metrics, path):
-    """Save the metrics dict to a flat CSV file (one row per sample)."""
+def save_csv(metrics, path, append=False, start_idx=0):
+    """Save the metrics dict to a flat CSV file (one row per sample). Supports light incremental append mode."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
 
     headers = [
         "timestamp_s", "sample_ms",
-        "cpu_usage_ns", "system_cpu_usage_ns", "online_cpus", "cpu_percent",
-        "mem_usage", "mem_max_usage", "mem_limit", "mem_percent",
-        "mem_cache", "mem_rss", "mem_swap",
-        "mem_active_anon", "mem_inactive_anon",
-        "mem_active_file", "mem_inactive_file",
-        "mem_pgfault", "mem_pgmajfault",
-        "net_rx_bytes", "net_tx_bytes",
-        "net_rx_packets", "net_tx_packets",
-        "net_rx_dropped", "net_tx_dropped",
-        "net_rx_errors", "net_tx_errors",
-        "blk_read_bytes", "blk_write_bytes",
-        "blk_read_ops", "blk_write_ops",
-        "pids_current",
+        "container_cpu_usage_ns", "container_system_cpu_usage_ns", "container_online_cpus", "container_cpu_percent",
+        "container_mem_usage", "container_mem_max_usage", "container_mem_limit", "container_mem_percent",
+        "container_mem_cache", "container_mem_rss", "container_mem_swap",
+        "container_mem_active_anon", "container_mem_inactive_anon",
+        "container_mem_active_file", "container_mem_inactive_file",
+        "container_mem_pgfault", "container_mem_pgmajfault",
+        "container_net_rx_bytes", "container_net_tx_bytes",
+        "container_net_rx_packets", "container_net_tx_packets",
+        "container_net_rx_dropped", "container_net_tx_dropped",
+        "container_net_rx_errors", "container_net_tx_errors",
+        "container_blk_read_bytes", "container_blk_write_bytes",
+        "container_blk_read_ops", "container_blk_write_ops",
+        "container_pids_current",
     ]
 
     n = len(metrics.get("timestamps_s", []))
-    if n == 0:
+    if n == 0 or start_idx >= n:
         return
 
     # Flatten io_stats: sum across all devices per sample
-    io_stats = metrics.get("io_stats", {})
+    io_stats = metrics.get("container_io_stats", metrics.get("io_stats", {}))
     read_b = io_stats.get("read_bytes", {})
     write_b = io_stats.get("write_bytes", {})
     read_o = io_stats.get("read_ops", {})
@@ -77,7 +77,7 @@ def save_csv(metrics, path):
     blk_wo = [sum(write_o.get(dev, [0] * n)[i] for dev in write_o) for i in range(n)]
 
     # Flatten network_stats: sum across all interfaces per sample
-    net_stats = metrics.get("network_stats", {})
+    net_stats = metrics.get("container_network_stats", metrics.get("network_stats", {}))
 
     def net_sum(field):
         return [sum(net_stats[iface][field][i]
@@ -94,15 +94,19 @@ def save_csv(metrics, path):
     net_rx_er = net_sum("rx_errors")
     net_tx_er = net_sum("tx_errors")
 
-    cpu   = metrics.get("cpu_stats", {})
-    mem   = metrics.get("memory_stats", {})
-    pids  = metrics.get("pids_stats", {}).get("current", [0] * n)
+    cpu   = metrics.get("container_cpu_stats", metrics.get("cpu_stats", {}))
+    mem   = metrics.get("container_memory_stats", metrics.get("memory_stats", {}))
+    pids  = metrics.get("container_pids_stats", metrics.get("pids_stats", {})).get("current", [0] * n)
     sample_ms_list = metrics.get("sample_milliseconds", metrics.get("timestamps_s", []))
 
-    with open(path, "w", newline="") as f:
+    file_mode = "a" if append else "w"
+    write_header = not append or not os.path.exists(path) or os.path.getsize(path) == 0
+
+    with open(path, file_mode, newline="") as f:
         writer = csv.writer(f)
-        writer.writerow(headers)
-        for i in range(n):
+        if write_header:
+            writer.writerow(headers)
+        for i in range(start_idx, n):
             writer.writerow([
                 round(metrics["timestamps_s"][i], 4),
                 sample_ms_list[i] if i < len(sample_ms_list) else 0,
@@ -419,29 +423,40 @@ class DockerManager:
         metrics = {
             "timestamps_s": [],
             "sample_milliseconds": [],
-            "cpu_stats": {
+            "container_cpu_stats": {
                 "cpu_usage": [], "system_cpu_usage": [],
                 "online_cpus": [], "cpu_percent": [],
             },
-            "memory_stats": {
+            "container_memory_stats": {
                 "usage": [], "max_usage": [], "limit": [], "memory_percent": [],
                 "cache": [], "rss": [], "swap": [],
                 "active_anon": [], "inactive_anon": [],
                 "active_file": [], "inactive_file": [],
                 "pgfault": [], "pgmajfault": [],
             },
-            "io_stats": {
+            "container_io_stats": {
                 "read_bytes": {}, "write_bytes": {},
                 "read_ops": {}, "write_ops": {},
             },
-            "network_stats": {},
-            "pids_stats": {"current": []},
+            "container_network_stats": {},
+            "container_pids_stats": {"current": []},
             "metadata": {
                 "start_time": int(time.time() * 1000),
                 "end_time": None,
             },
         }
 
+        streaming_mode = getattr(self, "streaming_mode", False)
+        live_mode = getattr(self, "live", False)
+        update_interval = getattr(self, "update_interval", 1.0) or 1.0
+
+        connection, channel = None, None
+        amqp_buffer = []
+        if streaming_mode and hasattr(self, "_connect_to_AMQP"):
+            connection, channel = self._connect_to_AMQP()
+
+        last_data_exportation = time.time()
+        last_csv_idx = 0
         prev_cpu_ns = prev_sys_ns = 0
         first = True
         start_time = time.time()
@@ -481,46 +496,64 @@ class DockerManager:
                 metrics["timestamps_s"].append(timestamp_s)
                 metrics["sample_milliseconds"].append(sample_ms)
 
-                metrics["cpu_stats"]["cpu_usage"].append(curr_cpu_ns)
-                metrics["cpu_stats"]["system_cpu_usage"].append(curr_sys_ns)
-                metrics["cpu_stats"]["online_cpus"].append(ONLINE_CPUS)
-                metrics["cpu_stats"]["cpu_percent"].append(cpu_percent)
+                metrics["container_cpu_stats"]["cpu_usage"].append(curr_cpu_ns)
+                metrics["container_cpu_stats"]["system_cpu_usage"].append(curr_sys_ns)
+                metrics["container_cpu_stats"]["online_cpus"].append(ONLINE_CPUS)
+                metrics["container_cpu_stats"]["cpu_percent"].append(cpu_percent)
 
-                metrics["memory_stats"]["usage"].append(mem["usage"])
-                metrics["memory_stats"]["max_usage"].append(mem["max_usage"])
-                metrics["memory_stats"]["limit"].append(mem["limit"])
-                metrics["memory_stats"]["memory_percent"].append(mem_pct)
-                metrics["memory_stats"]["cache"].append(mem["cache"])
-                metrics["memory_stats"]["rss"].append(mem["rss"])
-                metrics["memory_stats"]["swap"].append(mem["swap"])
-                metrics["memory_stats"]["active_anon"].append(mem["active_anon"])
-                metrics["memory_stats"]["inactive_anon"].append(mem["inactive_anon"])
-                metrics["memory_stats"]["active_file"].append(mem["active_file"])
-                metrics["memory_stats"]["inactive_file"].append(mem["inactive_file"])
-                metrics["memory_stats"]["pgfault"].append(mem["pgfault"])
-                metrics["memory_stats"]["pgmajfault"].append(mem["pgmajfault"])
+                metrics["container_memory_stats"]["usage"].append(mem["usage"])
+                metrics["container_memory_stats"]["max_usage"].append(mem["max_usage"])
+                metrics["container_memory_stats"]["limit"].append(mem["limit"])
+                metrics["container_memory_stats"]["memory_percent"].append(mem_pct)
+                metrics["container_memory_stats"]["cache"].append(mem["cache"])
+                metrics["container_memory_stats"]["rss"].append(mem["rss"])
+                metrics["container_memory_stats"]["swap"].append(mem["swap"])
+                metrics["container_memory_stats"]["active_anon"].append(mem["active_anon"])
+                metrics["container_memory_stats"]["inactive_anon"].append(mem["inactive_anon"])
+                metrics["container_memory_stats"]["active_file"].append(mem["active_file"])
+                metrics["container_memory_stats"]["inactive_file"].append(mem["inactive_file"])
+                metrics["container_memory_stats"]["pgfault"].append(mem["pgfault"])
+                metrics["container_memory_stats"]["pgmajfault"].append(mem["pgmajfault"])
 
                 n = len(metrics["timestamps_s"])
                 for major, val in blk_rb.items():
                     for key in ("read_bytes", "write_bytes", "read_ops", "write_ops"):
-                        metrics["io_stats"][key].setdefault(major, [])
-                        while len(metrics["io_stats"][key][major]) < n - 1:
-                            metrics["io_stats"][key][major].append(0)
-                    metrics["io_stats"]["read_bytes"][major].append(val)
-                    metrics["io_stats"]["write_bytes"][major].append(blk_wb.get(major, 0))
-                    metrics["io_stats"]["read_ops"][major].append(blk_ro.get(major, 0))
-                    metrics["io_stats"]["write_ops"][major].append(blk_wo.get(major, 0))
+                        metrics["container_io_stats"][key].setdefault(major, [])
+                        while len(metrics["container_io_stats"][key][major]) < n - 1:
+                            metrics["container_io_stats"][key][major].append(0)
+                    metrics["container_io_stats"]["read_bytes"][major].append(val)
+                    metrics["container_io_stats"]["write_bytes"][major].append(blk_wb.get(major, 0))
+                    metrics["container_io_stats"]["read_ops"][major].append(blk_ro.get(major, 0))
+                    metrics["container_io_stats"]["write_ops"][major].append(blk_wo.get(major, 0))
 
                 for iface, idata in net.items():
-                    if iface not in metrics["network_stats"]:
-                        metrics["network_stats"][iface] = {
+                    if iface not in metrics["container_network_stats"]:
+                        metrics["container_network_stats"][iface] = {
                             k: [] for k in ("rx_bytes", "tx_bytes", "rx_packets", "tx_packets",
                                             "rx_dropped", "tx_dropped", "rx_errors", "tx_errors")
                         }
-                    for k in metrics["network_stats"][iface]:
-                        metrics["network_stats"][iface][k].append(idata[k])
+                    for k in metrics["container_network_stats"][iface]:
+                        metrics["container_network_stats"][iface][k].append(idata[k])
 
-                metrics["pids_stats"]["current"].append(pids_current)
+                metrics["container_pids_stats"]["current"].append(pids_current)
+
+                # Periodic live CSV export & AMQP streaming flush
+                if (streaming_mode or live_mode) and (time.time() - last_data_exportation >= update_interval):
+                    if streaming_mode and hasattr(self, "_send_metrics_to_AMQP"):
+                        amqp_payload = {
+                            "sample_milliseconds": [sample_ms],
+                            "container_cpu_percent": [cpu_percent],
+                            "container_mem_usage": [mem["usage"]],
+                            "container_mem_rss": [mem["rss"]],
+                            "container_mem_percent": [mem_pct],
+                            "container_pids_current": [pids_current]
+                        }
+                        connection, channel = self._send_metrics_to_AMQP(connection, channel, amqp_payload, amqp_buffer)
+                    if live_mode and output_folder:
+                        csv_path = os.path.join(output_folder, "container_metrics.csv")
+                        save_csv(metrics, csv_path, append=True, start_idx=last_csv_idx)
+                        last_csv_idx = len(metrics["timestamps_s"])
+                    last_data_exportation = time.time()
 
                 elapsed = time.time() - loop_start
                 remaining = interval - elapsed
@@ -532,10 +565,18 @@ class DockerManager:
 
         metrics["metadata"]["end_time"] = int(time.time() * 1000)
 
+        if streaming_mode and amqp_buffer and hasattr(self, "_send_metrics_to_AMQP"):
+            connection, channel = self._send_metrics_to_AMQP(connection, channel, {}, amqp_buffer)
+        if connection is not None:
+            try:
+                connection.close()
+            except Exception:
+                pass
+
         if output_folder:
             csv_path = os.path.join(output_folder, "container_metrics.csv")
             json_path = os.path.join(output_folder, "container_metrics.json")
-            save_csv(metrics, csv_path)
+            save_csv(metrics, csv_path, append=True, start_idx=last_csv_idx)
             save_json(metrics, json_path)
 
         return metrics
@@ -709,27 +750,27 @@ class DockerManager:
         }
 
         tick_metrics = {
-            "cpu_percent": cpu_percent,
-            "user_sec": user_sec,
-            "sys_sec": sys_sec,
-            "mem_rss": mem_rss,
-            "mem_vms": mem_vms,
-            "mem_cache": mem_cache,
-            "mem_swap": mem_swap,
-            "mem_active_anon": mem_active_anon,
-            "mem_inactive_anon": mem_inactive_anon,
-            "mem_active_file": mem_active_file,
-            "mem_inactive_file": mem_inactive_file,
-            "mem_pgfault": mem_pgfault,
-            "mem_pgmajfault": mem_pgmajfault,
-            "io_read_bytes": tot_read,
-            "io_write_bytes": tot_write,
-            "io_read_ops": tot_read_ops,
-            "io_write_ops": tot_write_ops,
-            "num_threads": num_threads,
-            "num_fds": num_fds,
-            "voluntary_ctx": voluntary_ctx,
-            "involuntary_ctx": involuntary_ctx,
+            "container_cpu_percent": cpu_percent,
+            "container_user_sec": user_sec,
+            "container_sys_sec": sys_sec,
+            "container_mem_rss": mem_rss,
+            "container_mem_vms": mem_vms,
+            "container_mem_cache": mem_cache,
+            "container_mem_swap": mem_swap,
+            "container_mem_active_anon": mem_active_anon,
+            "container_mem_inactive_anon": mem_inactive_anon,
+            "container_mem_active_file": mem_active_file,
+            "container_mem_inactive_file": mem_inactive_file,
+            "container_mem_pgfault": mem_pgfault,
+            "container_mem_pgmajfault": mem_pgmajfault,
+            "container_io_read_bytes": tot_read,
+            "container_io_write_bytes": tot_write,
+            "container_io_read_ops": tot_read_ops,
+            "container_io_write_ops": tot_write_ops,
+            "container_num_threads": num_threads,
+            "container_num_fds": num_fds,
+            "container_voluntary_ctx": voluntary_ctx,
+            "container_involuntary_ctx": involuntary_ctx,
         }
 
         return tick_metrics, new_state
