@@ -194,17 +194,33 @@ class SingleConsumerThread:
                 received_metrics = json.loads(body.decode())
                 num_rows = len(received_metrics.get("sample_milliseconds", []))
                 rows = []
+
+                def _flatten_at(prefix, value, i, out):
+                    """Recursively extract sample i from any nested metric structure."""
+                    if isinstance(value, list):
+                        if i >= len(value):
+                            return
+                        item = value[i]
+                        if isinstance(item, dict):
+                            # e.g. memory_values[i] = {rss: ..., uss: ...}
+                            for k, v in item.items():
+                                out[f"{prefix}_{k}"] = v
+                        else:
+                            out[prefix] = item
+                    elif isinstance(value, dict):
+                        # e.g. container_cpu_stats = {cpu_percent: [...], ...}
+                        # or   container_io_stats  = {read_bytes: {sda: [...]}}
+                        # or   container_network_stats = {eth0: {rx_bytes: [...]}}
+                        for k, v in value.items():
+                            _flatten_at(f"{prefix}_{k}", v, i, out)
+                    # scalars (metadata fields etc.) are skipped intentionally
+
                 for i in range(num_rows):
                     row = {}
                     for key, values in received_metrics.items():
-                        if i >= len(values):
+                        if key == "metadata":       # skip non-timeseries metadata
                             continue
-                        val = values[i]
-                        if isinstance(val, dict) and val:
-                            for sk, sv in val.items():
-                                row[f"{key}_{sk}"] = sv
-                        else:
-                            row[key] = val
+                        _flatten_at(key, values, i, row)
                     rows.append(row)
 
                 if rows:

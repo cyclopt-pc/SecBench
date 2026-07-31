@@ -1,6 +1,6 @@
-# benchmarker
+# SecBench
 
-`benchmarker` is a Python performance benchmarking and monitoring utility. It can run a shell command, a Python/Node.js/R script, attach to existing process IDs, monitor the whole system, or track host processes and Docker containers together.
+`SecBench` is a Python performance benchmarking and monitoring utility. It can run a shell command, a Python/Node.js/R script, attach to existing process IDs, monitor the whole system, or track host processes and Docker containers together.
 
 ## Features
 
@@ -28,7 +28,7 @@ Optional runtimes:
 
 ## Configuration
 
-The package loads `.env` from the `benchmarker/` directory. Start from the template in [benchmarker/.env.template](benchmarker/.env.template) and copy it to [benchmarker/.env](benchmarker/.env) if you want AMQP streaming.
+The package loads `.env` from the `secbench/` directory. Start from the template in [secbench/.env.template](secbench/.env.template) and copy it to [secbench/.env](secbench/.env) if you want AMQP streaming.
 
 ```env
 AMQP_URL=
@@ -43,9 +43,9 @@ UPDATE_INTERVAL=
 Import the main class from Python and call the mode you need.
 
 ```python
-from benchmarker.benchmarker import Benchmarker
+from secbench import SecBench
 
-bm = Benchmarker(interval=0.1)
+bm = SecBench(interval=0.1)
 results = bm.benchmark_command("python3 my_script.py")
 
 print(results["exit_status"])
@@ -54,9 +54,9 @@ print(results["exit_status"])
 ### Benchmark a script
 
 ```python
-from benchmarker.benchmarker import Benchmarker
+from secbench import SecBench
 
-bm = Benchmarker(interval=0.1)
+bm = SecBench(interval=0.1)
 results = bm.benchmark_script(
     language="python",
     main_script="examples/my_script.py",
@@ -69,18 +69,18 @@ Supported `language` values are `python`, `node.js`, and `r`.
 ### Benchmark existing PIDs
 
 ```python
-from benchmarker.benchmarker import Benchmarker
+from secbench import SecBench
 
-bm = Benchmarker(interval=0.1)
+bm = SecBench(interval=0.1)
 results = bm.benchmark_pids([1234, 5678])
 ```
 
 ### Monitor the whole system
 
 ```python
-from benchmarker.benchmarker import Benchmarker
+from secbench import SecBench
 
-bm = Benchmarker(interval=1.0)
+bm = SecBench(interval=1.0)
 results = bm.benchmark_system()
 ```
 
@@ -89,9 +89,9 @@ Press Ctrl+C to stop system monitoring.
 ### Hybrid monitoring
 
 ```python
-from benchmarker.benchmarker import Benchmarker
+from secbench import SecBench
 
-bm = Benchmarker(interval=0.1)
+bm = SecBench(interval=0.1)
 results = bm.benchmark_hybrid(
     pids=[1234],
     containers=["my-container"],
@@ -100,7 +100,7 @@ results = bm.benchmark_hybrid(
 
 ## Docker mode
 
-When the package runs inside a Docker container, `benchmarker/benchmarker.py` expects these environment variables:
+When the package runs inside a Docker container, `secbench/secbench.py` expects these environment variables:
 
 - `ANALYSIS_ID`
 - `EXPERIMENT_WORKDIR`
@@ -119,7 +119,7 @@ In that mode the tool benchmarks the configured script, then writes:
 
 ## Outputs
 
-The benchmarker returns a dictionary with raw samples and summary data. Typical fields include:
+SecBench returns a dictionary with raw samples and summary data. Typical fields include:
 
 - `exit_status`
 - `execution_start` and `execution_end`

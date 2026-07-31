@@ -104,18 +104,29 @@ def inspect_csv_columns(csv_paths: Union[str, List[str]]) -> Dict[str, Any]:
         timestamp_col = None
         for h in headers:
             clean_h = h.strip()
-            if not clean_h:
-                continue
-            if clean_h.lower() in TIMESTAMP_KEYS or "timestamp" in clean_h.lower() or "milliseconds" in clean_h.lower():
-                if not timestamp_col:
+            if clean_h == "sample_milliseconds":
+                timestamp_col = clean_h
+                break
+
+        if not timestamp_col:
+            for h in headers:
+                clean_h = h.strip()
+                if not clean_h:
+                    continue
+                if clean_h.lower() in TIMESTAMP_KEYS or "timestamp" in clean_h.lower() or "milliseconds" in clean_h.lower():
                     timestamp_col = clean_h
-            else:
-                if clean_h not in seen_metrics:
-                    seen_metrics.add(clean_h)
-                    all_metric_cols.append(clean_h)
+                    break
 
         if not timestamp_col and headers:
-            timestamp_col = headers[0]
+            timestamp_col = headers[0].strip()
+
+        for h in headers:
+            clean_h = h.strip()
+            if not clean_h or clean_h == timestamp_col:
+                continue
+            if clean_h not in seen_metrics:
+                seen_metrics.add(clean_h)
+                all_metric_cols.append(clean_h)
 
         if not first_timestamp_col:
             first_timestamp_col = timestamp_col
@@ -160,8 +171,10 @@ def categorize_metrics(metric_cols: List[str]) -> Dict[str, List[str]]:
     return {k: v for k, v in cats.items() if v}
 
 
-def _safe_float(val: Any, default: float = 0.0) -> float:
+def _safe_float(val: Any, default: Optional[float] = None) -> Optional[float]:
     try:
+        if val is None or val == "":
+            return default
         return float(val)
     except (ValueError, TypeError):
         return default
@@ -172,7 +185,7 @@ def load_single_csv_data(
     timestamp_col: str,
     selected_metrics: List[str],
     window: Optional[int] = None
-) -> Tuple[List[float], Dict[str, List[float]], int]:
+) -> Tuple[List[float], Dict[str, List[Optional[float]]], int]:
     """Reads a single CSV file and parses timestamps and selected metric data."""
     real_p = resolve_csv_path(csv_path)
     if not real_p:
@@ -185,7 +198,7 @@ def load_single_csv_data(
         with open(real_p, "r", newline="", encoding="utf-8") as f:
             reader = csv.DictReader(f)
             if not reader.fieldnames:
-                return [], data_dict, 0
+                return [], {m: [] for m in selected_metrics}, 0
 
             ts_key = timestamp_col if (timestamp_col and timestamp_col in reader.fieldnames) else reader.fieldnames[0]
 
@@ -196,9 +209,9 @@ def load_single_csv_data(
                 rows = rows[-window:]
 
             for row in rows:
-                timestamps.append(_safe_float(row.get(ts_key, 0)))
+                timestamps.append(_safe_float(row.get(ts_key, 0.0), default=0.0))
                 for m in selected_metrics:
-                    data_dict[m].append(_safe_float(row.get(m, 0)))
+                    data_dict[m].append(_safe_float(row.get(m, ""), default=None))
 
         return timestamps, data_dict, total_rows
 

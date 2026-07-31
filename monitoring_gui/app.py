@@ -85,13 +85,11 @@ app.layout = html.Div(style={
     [
         State("amqp-url-input", "value"),
         State("queue-name-dropdown", "value"),
-        State({"type": "queue-cpu-input", "queue": ALL}, "value"),
-        State({"type": "queue-cpu-input", "queue": ALL}, "id"),
         State("csv-picker", "options")
     ],
     prevent_initial_call=False
 )
-def handle_consumer_toggle(n_clicks, n_intervals, amqp_url, queue_name, per_queue_cpu_vals, per_queue_cpu_ids, current_options):
+def handle_consumer_toggle(n_clicks, n_intervals, amqp_url, queue_name, current_options):
     triggered_id = ctx.triggered_id
 
     if triggered_id == "btn-consumer-toggle" and n_clicks > 0:
@@ -100,18 +98,9 @@ def handle_consumer_toggle(n_clicks, n_intervals, amqp_url, queue_name, per_queu
         else:
             results_dir = resolve_results_dir()[0]
             q_input = queue_name or DEFAULT_QUEUE
-            queue_cpus_map = {}
-            if per_queue_cpu_ids and per_queue_cpu_vals:
-                for q_id, q_val in zip(per_queue_cpu_ids, per_queue_cpu_vals):
-                    q_n = q_id.get("queue")
-                    if q_n:
-                        queue_cpus_map[q_n] = q_val if (q_val and q_val > 0) else DEFAULT_CPUS
-
-            final_queues = queue_cpus_map if queue_cpus_map else q_input
-
             consumer_manager.start_all(
                 amqp_url=amqp_url or DEFAULT_AMQP_URL,
-                queues_input=final_queues,
+                queues_input=q_input,
                 default_cpus=DEFAULT_CPUS,
                 results_dir=results_dir
             )
@@ -213,39 +202,7 @@ def discover_broker_queues(n_clicks, amqp_url, current_queues):
         return no_update, no_update, info
 
 
-# ── Callback 1c: Render Per-Queue CPU Controls ───────────────────────────
-@app.callback(
-    Output("queue-cpus-container", "children"),
-    Input("queue-name-dropdown", "value")
-)
-def render_per_queue_cpus(selected_queues):
-    if not selected_queues:
-        return html.Div()
 
-    queues = [selected_queues] if isinstance(selected_queues, str) else selected_queues
-    def_c = DEFAULT_CPUS if (DEFAULT_CPUS and DEFAULT_CPUS > 0) else 2
-
-    items = []
-    for q in queues:
-        item = html.Div(style={
-            "display": "inline-flex", "alignItems": "center", "gap": "6px",
-            "backgroundColor": BG, "padding": "6px 12px", "borderRadius": "6px",
-            "border": f"1px solid {BORDER}", "marginRight": "10px", "marginBottom": "8px"
-        }, children=[
-            html.Span(f"⚙️ {q}:", style={"fontSize": "12px", "color": ACCENT, "fontWeight": "600"}),
-            dcc.Input(
-                id={"type": "queue-cpu-input", "queue": q},
-                type="number",
-                value=def_c,
-                min=1,
-                max=128,
-                style={"width": "65px", "padding": "4px 8px", "backgroundColor": SURFACE, "color": TEXT, "border": f"1px solid {BORDER}", "borderRadius": "4px", "fontSize": "12px"}
-            ),
-            html.Span("CPUs", style={"fontSize": "11px", "color": TEXT_DIM})
-        ])
-        items.append(item)
-
-    return html.Div(style={"display": "flex", "flexWrap": "wrap", "gap": "6px"}, children=items)
 
 
 # ── Callback 1d: Dynamically Update Refresh Interval ─────────────────────
@@ -513,10 +470,11 @@ def update_plots(n_intervals, selected_metrics, layout_mode, window_size, csv_pi
         metrics_for_this_file = list(data_dict.keys())
         for m in metrics_for_this_file[:4]:
             vals = data_dict.get(m, [])
-            if not vals:
+            valid_vals = [v for v in vals if v is not None]
+            if not valid_vals:
                 continue
-            curr_val = vals[-1]
-            prev_val = vals[-2] if len(vals) > 1 else curr_val
+            curr_val = valid_vals[-1]
+            prev_val = valid_vals[-2] if len(valid_vals) > 1 else curr_val
             diff = curr_val - prev_val
             diff_color = ACCENT_GREEN if diff >= 0 else ACCENT_RED
 
@@ -557,12 +515,13 @@ def update_plots(n_intervals, selected_metrics, layout_mode, window_size, csv_pi
                 color_idx += 1
 
                 clean_title = f"{m.replace('_', ' ').title()}"
-                fig = build_figure(ts, [(vals, clean_title, color)], title=f"{clean_title} ({fname})")
+                fig = build_figure([(ts, vals, clean_title, color)], title=f"{clean_title} ({fname})")
 
                 graph_id = f"graph-{fname.replace('.', '_')}-{m.replace('.', '_')}"
                 card = html.Div(style=make_card_style(flex_basis="48%"), children=[
                     dcc.Graph(id=graph_id, figure=fig, config=GRAPH_CONFIG, style={"width": "100%", "height": "100%"})
                 ])
+                chart_cards.append(card)
     else:
         # Default / Overlaid Mode (1 Chart per metric)
         all_selected_metrics = []
@@ -583,12 +542,11 @@ def update_plots(n_intervals, selected_metrics, layout_mode, window_size, csv_pi
                 color = COLOR_PALETTE[color_idx % len(COLOR_PALETTE)]
                 color_idx += 1
                 label = f"{fname.replace('.csv', '')}" if len(multi_data) > 1 else m.replace("_", " ").title()
-                traces.append((vals, label, color))
+                traces.append((ts, vals, label, color))
 
             if traces:
-                primary_ts = next((t[0] for t in multi_data.values() if t[0]), [])
                 clean_title = m.replace("_", " ").title()
-                fig = build_figure(primary_ts, traces, title=clean_title)
+                fig = build_figure(traces, title=clean_title)
                 graph_id = f"graph-{m.replace('.', '_')}"
                 card = html.Div(style=make_card_style(flex_basis="48%"), children=[
                     dcc.Graph(id=graph_id, figure=fig, config=GRAPH_CONFIG, style={"width": "100%", "height": "100%"})

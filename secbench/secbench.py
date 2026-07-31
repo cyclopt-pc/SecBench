@@ -51,7 +51,7 @@ else:
 
 load_dotenv(dotenv_path=os.path.join(os.path.dirname(__file__), '.env'), override=True)
 
-class Benchmarker(DockerManager):
+class SecBench(DockerManager):
     """
     Performance benchmarking engine for monitoring source code or shell commands execution.
 
@@ -61,7 +61,8 @@ class Benchmarker(DockerManager):
     """
     def __init__(self, interval=0.1, cwd='.', ishost=True, execution_environment='host',
                  root_folder_path='.', process_timeout=3600, process_warning_timeout=1200,
-                 cpu_limit=4, mem_limit='8g', exclude_non_aggregated = False) -> None:
+                 cpu_limit=4, mem_limit='8g', exclude_non_aggregated=False,
+                 save_to_file=True, streaming_mode=False) -> None:
         self.execution_environment = execution_environment
         self.interval = interval
         self.shared_process_dict = {}
@@ -69,10 +70,10 @@ class Benchmarker(DockerManager):
         self.process_timeout = process_timeout
         self.process_warning_timeout = process_warning_timeout
         self.exclude_non_aggregated = exclude_non_aggregated
-        self.save_to_file = True
+        self.save_to_file = save_to_file
         self.live = False
         self.update_interval = None
-        self.streaming_mode = False
+        self.streaming_mode = streaming_mode
         self.amqp_url = None
         self.queue_name = None
         self.is_docker_exec = (execution_environment in ('docker', 'docker-gvisor')) or (not ishost)
@@ -262,7 +263,7 @@ class Benchmarker(DockerManager):
             language (str): The name of the language that the script is written.
             language_version (str): The version of language to be used in the Dockerfile.
             main_script (str): The relative path to script and the script name.
-            (e.g. src/benchmarker/code_runner/experiment_3cb15b4b-f0e9-4e53-870b-24c25f9ba593.py)
+            (e.g. src/secbench/code_runner/experiment_3cb15b4b-f0e9-4e53-870b-24c25f9ba593.py)
             requirements_file (str): The relative path to the requirements file
             with respect to self.cwd.
 
@@ -275,7 +276,11 @@ class Benchmarker(DockerManager):
             env_vars = {}
 
         dockerfile_name = f'Dockerfile-{analysis_id}'
-        dockerfile_paths_include = [{"source": "src/benchmarker", "target": "."}]
+        rel_cwd = os.path.relpath(self.cwd, self.root_folder_path)
+        dockerfile_paths_include = [
+            {"source": "secbench", "target": "."},
+            {"source": rel_cwd, "target": f"./{os.path.basename(os.path.normpath(self.cwd))}"}
+        ]
         results_folder_path = f'{self.cwd}/results-{analysis_id}'
 
         # Paths relative to the root_folder_path
@@ -294,6 +299,16 @@ class Benchmarker(DockerManager):
         dockerfile_path = self.create_dockerfile(self.cwd, language,
             language_version, dockerfile_paths_include, env_variables, dockerfile_name)
         image = self.build_docker_image(analysis_id, dockerfile_path)
+
+        # Pass save_to_file and streaming_mode to the container environment
+        env_vars['SAVE_TO_FILE'] = '1' if self.save_to_file else '0'
+        env_vars['STREAMING_MODE'] = '1' if self.streaming_mode else '0'
+        if self.streaming_mode:
+            amqp_url = os.environ.get('AMQP_URL', '')
+            queue_name = os.environ.get('QUEUE_NAME', '')
+            if amqp_url and queue_name:
+                env_vars['AMQP_URL'] = amqp_url
+                env_vars['QUEUE_NAME'] = queue_name
 
         run_success, container, container_logs, container_metrics = False, None, None, None
         try:
@@ -316,7 +331,7 @@ class Benchmarker(DockerManager):
 
         return run_success, dockerfile_path, results_folder_path, container_logs, container_metrics
 
-    def benchmark_script(self, language, main_script, requirements_file, env_vars=None, save_to_file=True, streaming_mode=False):
+    def benchmark_script(self, language, main_script, requirements_file, env_vars=None):
         """
         Benchmarks a Python 3 script by creating a virtual environment,
         installing the required packages, and executing the script or
@@ -327,8 +342,6 @@ class Benchmarker(DockerManager):
             language (str): The name of the language the main script is written.
             main_script (str): The path to the main script to be benchmarked.
             requirements_file (str, optional): The path to the requirements-dependencies  file.
-            save_to_file (bool): If True, flush metrics to CSV periodically.
-            streaming_mode (bool): If True, publish metrics to AMQP queue periodically.
 
         Returns:
             dict: A dictionary containing the results of the benchmark.
@@ -369,7 +382,7 @@ class Benchmarker(DockerManager):
         elif command is None:
             self.shared_process_dict['err_out'] = "Command is NONE"
         else:
-            results = self.benchmark_command(command, env_vars, save_to_file=save_to_file, streaming_mode=streaming_mode)
+            results = self.benchmark_command(command, env_vars)
 
         if language == 'python':
             venv_installer.remove_venv()
@@ -386,14 +399,12 @@ class Benchmarker(DockerManager):
                 os.remove(Rprofile_path)
         return results
 
-    def benchmark_command(self, command, env_vars=None, save_to_file=True, streaming_mode=False):
+    def benchmark_command(self, command, env_vars=None):
         """
         Benchmark a shell command by monitoring its hardware usage and execution metrics.
 
         Args:
             command (str): The shell command to benchmark, e.g. 'python3 script.py'
-            save_to_file (bool): If True, flush metrics to CSV periodically.
-            streaming_mode (bool): If True, publish metrics to AMQP queue periodically.
 
         Returns:
             dict: Raw results containing hardware metrics, execution timing, process status,
@@ -406,12 +417,10 @@ class Benchmarker(DockerManager):
         if env_vars is None:
             env_vars = {}
 
-        self.save_to_file = save_to_file
-        self.streaming_mode = streaming_mode
         if self.save_to_file or self.streaming_mode:
             self.update_interval = int(os.getenv('UPDATE_INTERVAL', 5))
 
-        self._setup_benchmarker()
+        self._setup_secbench()
 
         # Initialize a sharable (among processes) dictionary
         # TODO: Check if this should stay here or move to the constructor?
@@ -490,7 +499,7 @@ class Benchmarker(DockerManager):
 
         return self.get_raw_results()
 
-    def benchmark_pids(self, pids, save_to_file=True, streaming_mode=False):
+    def benchmark_pids(self, pids):
         """
         Benchmark externally-running processes by attaching to their PIDs.
 
@@ -504,16 +513,12 @@ class Benchmarker(DockerManager):
 
         Args:
             pids (list[int]): List of process IDs to monitor.
-            save_to_file (bool): If True, save CSV metrics to file.
-            streaming_mode (bool): If True, stream metrics to AMQP.
 
         Returns:
             dict: Raw results containing hardware metrics and monitoring data.
         """
-        self._setup_benchmarker()
+        self._setup_secbench()
         self._init_shared_dict()
-        self.save_to_file = save_to_file
-        self.streaming_mode = streaming_mode
 
         if self.save_to_file or self.streaming_mode:
             self.update_interval = int(os.getenv('UPDATE_INTERVAL', 5))
@@ -569,7 +574,7 @@ class Benchmarker(DockerManager):
 
         return self.get_raw_results()
 
-    def benchmark_system(self, save_to_file=True, streaming_mode=False):
+    def benchmark_system(self):
         """
         Monitor whole-system hardware usage with no target process.
 
@@ -577,17 +582,11 @@ class Benchmarker(DockerManager):
         No process is launched or attached. Runs indefinitely until the user
         presses Ctrl+C, at which point results are returned.
 
-        Args:
-            save_to_file (bool): If True, save CSV metrics to file.
-            streaming_mode (bool): If True, stream metrics to AMQP.
-
         Returns:
             dict: Raw results containing system-wide metrics.
         """
-        self._setup_benchmarker()
+        self._setup_secbench()
         self._init_shared_dict()
-        self.save_to_file = save_to_file
-        self.streaming_mode = streaming_mode
 
         if self.save_to_file or self.streaming_mode:
             self.update_interval = int(os.getenv('UPDATE_INTERVAL', 5))
@@ -621,7 +620,7 @@ class Benchmarker(DockerManager):
         print("System monitoring finished")
         return self.get_raw_results()
 
-    def benchmark_hybrid(self, pids=None, containers=None, save_to_file=True, streaming_mode=False):
+    def benchmark_hybrid(self, pids=None, containers=None):
         """
         Benchmark host processes (PIDs) and Docker containers concurrently inside a single sampling loop.
 
@@ -630,8 +629,6 @@ class Benchmarker(DockerManager):
         Args:
             pids (list[int], optional): List of host process IDs to monitor.
             containers (list[str|docker.models.containers.Container], optional): Containers to monitor.
-            save_to_file (bool): If True, save CSV metrics to file.
-            streaming_mode (bool): If True, stream metrics to AMQP.
 
         Returns:
             dict: Raw results containing unified process and container metrics logged per tick.
@@ -641,10 +638,8 @@ class Benchmarker(DockerManager):
         if containers is None:
             containers = []
 
-        self._setup_benchmarker()
+        self._setup_secbench()
         self._init_shared_dict()
-        self.save_to_file = save_to_file
-        self.streaming_mode = streaming_mode
 
         if self.save_to_file or self.streaming_mode:
             self.update_interval = int(os.getenv('UPDATE_INTERVAL', 5))
@@ -810,7 +805,16 @@ class Benchmarker(DockerManager):
                 print("No valid processes to monitor")
                 return
         else:
-            root_processes = [psutil.Process(target_process_pid)]
+            root_processes = []
+            for _ in range(20):  # Retry up to 2 seconds
+                try:
+                    root_processes = [psutil.Process(target_process_pid)]
+                    break
+                except psutil.NoSuchProcess:
+                    time.sleep(0.1)
+            if not root_processes:
+                print(f"Target process PID {target_process_pid} never became visible to psutil")
+                return
 
         # GPU init — availability already checked in __init__, just open handles here
         gpu_handles = []
@@ -854,7 +858,9 @@ class Benchmarker(DockerManager):
                 cpu_time_data = {'user': 0, 'system': 0, 'iowait': 0}
                 memory_data = {
                     'rss': 0, 'uss': 0, 'vms': 0, 'shared': 0, 'text': 0,
-                    'lib': 0, 'data': 0, 'dirty': 0, 'pss': 0, 'swap': 0
+                    'lib': 0, 'data': 0, 'dirty': 0, 'pss': 0, 'swap': 0,
+                    'active_anon': 0, 'inactive_anon': 0, 'active_file': 0,
+                    'inactive_file': 0, 'pgfault': 0, 'pgmajfault': 0
                 }
                 io_data = {
                     'read_chars': 0, 'write_chars': 0, 'read_bytes': 0,
@@ -999,33 +1005,33 @@ class Benchmarker(DockerManager):
                     c_m, new_state = self.sample_container_tick(c_obj, c_prev_state)
                     container_states[c_name] = new_state
 
-                    cpu_percentage += c_m["cpu_percent"]
+                    cpu_percentage += c_m["container_cpu_percent"]
 
-                    cpu_time_data['user'] += c_m["user_sec"]
-                    cpu_time_data['system'] += c_m["sys_sec"]
+                    cpu_time_data['user'] += c_m["container_user_sec"]
+                    cpu_time_data['system'] += c_m["container_sys_sec"]
 
-                    memory_data['rss'] += c_m["mem_rss"]
-                    memory_data['vms'] += c_m["mem_vms"]
-                    memory_data['shared'] += c_m["mem_cache"]
-                    memory_data['swap'] += c_m["mem_swap"]
-                    memory_data['active_anon'] += c_m["mem_active_anon"]
-                    memory_data['inactive_anon'] += c_m["mem_inactive_anon"]
-                    memory_data['active_file'] += c_m["mem_active_file"]
-                    memory_data['inactive_file'] += c_m["mem_inactive_file"]
-                    memory_data['pgfault'] += c_m["mem_pgfault"]
-                    memory_data['pgmajfault'] += c_m["mem_pgmajfault"]
+                    memory_data['rss'] += c_m["container_mem_rss"]
+                    memory_data['vms'] += c_m["container_mem_vms"]
+                    memory_data['shared'] += c_m["container_mem_cache"]
+                    memory_data['swap'] += c_m["container_mem_swap"]
+                    memory_data['active_anon'] += c_m["container_mem_active_anon"]
+                    memory_data['inactive_anon'] += c_m["container_mem_inactive_anon"]
+                    memory_data['active_file'] += c_m["container_mem_active_file"]
+                    memory_data['inactive_file'] += c_m["container_mem_inactive_file"]
+                    memory_data['pgfault'] += c_m["container_mem_pgfault"]
+                    memory_data['pgmajfault'] += c_m["container_mem_pgmajfault"]
 
-                    io_data['read_bytes'] += c_m["io_read_bytes"]
-                    io_data['write_bytes'] += c_m["io_write_bytes"]
-                    io_data['read_count'] += c_m["io_read_ops"]
-                    io_data['write_count'] += c_m["io_write_ops"]
-                    io_data['read_chars'] += c_m["io_read_bytes"]
-                    io_data['write_chars'] += c_m["io_write_bytes"]
+                    io_data['read_bytes'] += c_m["container_io_read_bytes"]
+                    io_data['write_bytes'] += c_m["container_io_write_bytes"]
+                    io_data['read_count'] += c_m["container_io_read_ops"]
+                    io_data['write_count'] += c_m["container_io_write_ops"]
+                    io_data['read_chars'] += c_m["container_io_read_bytes"]
+                    io_data['write_chars'] += c_m["container_io_write_bytes"]
 
-                    num_threads_data += c_m["num_threads"]
-                    num_fds_data += c_m["num_fds"]
-                    ctx_switches_data['voluntary'] += c_m["voluntary_ctx"]
-                    ctx_switches_data['involuntary'] += c_m["involuntary_ctx"]
+                    num_threads_data += c_m["container_num_threads"]
+                    num_fds_data += c_m["container_num_fds"]
+                    ctx_switches_data['voluntary'] += c_m["container_voluntary_ctx"]
+                    ctx_switches_data['involuntary'] += c_m["container_involuntary_ctx"]
 
 
                 metrics["sample_milliseconds"].append(timestamp)
@@ -1265,8 +1271,9 @@ class Benchmarker(DockerManager):
             if connection is not None:
                 try:
                     connection.close()
-                except Exception:
-                    pass
+                    print("[SecBench] AMQP connection closed successfully.")
+                except Exception as e:
+                    print("[SecBench] Failed to close AMQP connection:", e)
 
 
         self.shared_process_dict["cpu_count"] = psutil.cpu_count()
@@ -1587,26 +1594,35 @@ class Benchmarker(DockerManager):
         statistics['timeseries']['memory_values_uss_mb'] = [k['uss']/(1024*1024) for k in memory_values]
 
         # Numericals
-        io_values_temp = {key: value / (1024*1024) for key, value in io_values[-1].items()}
-
         statistics['numericals']['execution_time'] = (execution_end - execution_start)/1000
-        statistics['numericals']['cpu_avg'] = np.mean(statistics['timeseries']['cpu_percentages_norm'])
-        statistics['numericals']['memory_max_rss_mb'] = np.max(statistics['timeseries']['memory_values_rss_mb'])
-        statistics['numericals']['memory_max_uss_mb'] = np.max(statistics['timeseries']['memory_values_uss_mb'])
-        statistics['numericals']['total_read_mb'] = io_values_temp['read_chars']
-        statistics['numericals']['total_write_mb'] = io_values_temp['write_chars']
-        statistics['numericals']['disk_read_mb'] = io_values_temp['read_bytes']
-        statistics['numericals']['disk_write_mb'] = io_values_temp['write_bytes']
+
+        if not io_values or len(io_values) == 0:
+            statistics['numericals']['cpu_avg'] = 0
+            statistics['numericals']['memory_max_rss_mb'] = 0
+            statistics['numericals']['memory_max_uss_mb'] = 0
+            statistics['numericals']['total_read_mb'] = 0
+            statistics['numericals']['total_write_mb'] = 0
+            statistics['numericals']['disk_read_mb'] = 0
+            statistics['numericals']['disk_write_mb'] = 0
+        else:
+            io_values_temp = {key: value / (1024*1024) for key, value in io_values[-1].items()}
+            statistics['numericals']['cpu_avg'] = np.mean(statistics['timeseries']['cpu_percentages_norm'])
+            statistics['numericals']['memory_max_rss_mb'] = np.max(statistics['timeseries']['memory_values_rss_mb'])
+            statistics['numericals']['memory_max_uss_mb'] = np.max(statistics['timeseries']['memory_values_uss_mb'])
+            statistics['numericals']['total_read_mb'] = io_values_temp['read_chars']
+            statistics['numericals']['total_write_mb'] = io_values_temp['write_chars']
+            statistics['numericals']['disk_read_mb'] = io_values_temp['read_bytes']
+            statistics['numericals']['disk_write_mb'] = io_values_temp['write_bytes']
 
         return statistics
 
     def _target_process_exited(self):
         return self.shared_process_dict['exit_status'] is not None
 
-    def _setup_benchmarker(self):
-        ''' Setup the benchmarker environment '''
+    def _setup_secbench(self):
+        ''' Setup the SecBench environment '''
 
-        print('Setting up the benchmarker environment')
+        print('Setting up the SecBench environment')
         os.makedirs(os.path.join(self.cwd, 'results'), exist_ok=True)
 
     def _read_io(self, p):
@@ -1804,6 +1820,101 @@ class Benchmarker(DockerManager):
                         row.append(json.dumps(data[i]))
                 writer.writerow(row)
 
+    def load_metrics_from_csv(self):
+        """
+        Reconstruct self.shared_process_dict from live_metrics.csv.
+        """
+        csv_path = os.path.join(self.cwd, 'results', 'live_metrics.csv')
+        if not os.path.exists(csv_path):
+            return
+
+        import csv
+        with open(csv_path, 'r') as f:
+            reader = csv.DictReader(f)
+            rows = list(reader)
+
+        local_metrics = {}
+        for key in self.shared_process_dict:
+            if key in ["target_process_pid", "execution_start", "execution_end", "cpu_count", "exit_status", "std_out", "err_out", "terminated", "skip_benchmarking"]:
+                continue
+            local_metrics[key] = []
+
+        for row in rows:
+            # 1. sample_milliseconds
+            if 'sample_milliseconds' in row and row['sample_milliseconds']:
+                local_metrics['sample_milliseconds'].append(int(row['sample_milliseconds']))
+
+            # 2. cpu_percentages
+            if 'cpu_percentages' in row and row['cpu_percentages']:
+                local_metrics['cpu_percentages'].append(float(row['cpu_percentages']))
+
+            # 3. memory_values
+            mem_data = {}
+            for col in row:
+                if col.startswith('memory_values_') and row[col]:
+                    sub_key = col.replace('memory_values_', '')
+                    try:
+                        mem_data[sub_key] = int(row[col]) if '.' not in row[col] else float(row[col])
+                    except ValueError:
+                        mem_data[sub_key] = row[col]
+            if mem_data and 'memory_values' in local_metrics:
+                local_metrics['memory_values'].append(mem_data)
+
+            # 4. io_values
+            io_data = {}
+            for col in row:
+                if col.startswith('io_values_') and row[col]:
+                    sub_key = col.replace('io_values_', '')
+                    try:
+                        io_data[sub_key] = int(row[col]) if '.' not in row[col] else float(row[col])
+                    except ValueError:
+                        io_data[sub_key] = row[col]
+            if io_data and 'io_values' in local_metrics:
+                local_metrics['io_values'].append(io_data)
+
+            # 5. cpu_times
+            cpu_times = {}
+            for col in row:
+                if col.startswith('cpu_times_') and row[col]:
+                    sub_key = col.replace('cpu_times_', '')
+                    try:
+                        cpu_times[sub_key] = int(row[col]) if '.' not in row[col] else float(row[col])
+                    except ValueError:
+                        cpu_times[sub_key] = row[col]
+            if cpu_times and 'cpu_times' in local_metrics:
+                local_metrics['cpu_times'].append(cpu_times)
+
+            # 6. ctx_switches
+            ctx = {}
+            for col in row:
+                if col.startswith('ctx_switches_') and row[col]:
+                    sub_key = col.replace('ctx_switches_', '')
+                    try:
+                        ctx[sub_key] = int(row[col]) if '.' not in row[col] else float(row[col])
+                    except ValueError:
+                        ctx[sub_key] = row[col]
+            if ctx and 'ctx_switches' in local_metrics:
+                local_metrics['ctx_switches'].append(ctx)
+
+            # 7. Single values
+            for col in ['num_threads', 'num_fds', 'nice', 'ionice', 'status', 'gids', 'uids', 'ppid', 'name', 'cpu_num', 'create_time', 'terminal', 'username']:
+                if col in row and row[col] and col in local_metrics:
+                    if col in ['status', 'gids', 'uids', 'ppid', 'name', 'cpu_num', 'create_time', 'terminal', 'username', 'ionice']:
+                        try:
+                            val = json.loads(row[col])
+                        except Exception:
+                            val = row[col]
+                    else:
+                        try:
+                            val = int(row[col]) if '.' not in row[col] else float(row[col])
+                        except Exception:
+                            val = row[col]
+                    local_metrics[col].append(val)
+
+        # Sync back to the manager dictionary to trigger change propagation
+        for key in local_metrics:
+            self.shared_process_dict[key] = local_metrics[key]
+
     def _connect_to_AMQP(self):
         try:
             self.amqp_url = os.environ.get('AMQP_URL')
@@ -1829,7 +1940,17 @@ class Benchmarker(DockerManager):
     def _send_metrics_to_AMQP(self, connection, channel, metrics, amqp_buffer, max_buffer_size=1000):
         # Buffer current sample metrics if provided
         if metrics:
-            serialized_metrics = json.dumps({k: list(v) for k, v in metrics.items() if v})
+            def _to_serializable(obj):
+                """Recursively convert deques to lists; leave dicts and other types intact."""
+                if isinstance(obj, deque):
+                    return [_to_serializable(i) for i in obj]
+                if isinstance(obj, dict):
+                    return {k: _to_serializable(v) for k, v in obj.items()}
+                if isinstance(obj, list):
+                    return [_to_serializable(i) for i in obj]
+                return obj
+
+            serialized_metrics = json.dumps(_to_serializable(metrics))
             amqp_buffer.append(serialized_metrics)
 
         # Enforce max buffer size to prevent memory leaks during long outages
@@ -1875,32 +1996,30 @@ class Benchmarker(DockerManager):
             analysis_id (str): Unique identifier for the analysis.
 
         Returns:
-            tuple: (success (bool), result (dict), statistics (dict), metadata (dict))
+            tuple: (success (bool), statistics (dict), metadata (dict))
         """
 
         success = False
 
         try:
-            with open(os.path.join(results_folder_path, f'result-{analysis_id}.json'), 'r') as f:
-                result = json.load(f)
             with open(os.path.join(results_folder_path, f'statistics-{analysis_id}.json'), 'r') as f:
                 statistics = json.load(f)
             with open(os.path.join(results_folder_path, f'metadata-{analysis_id}.json'), 'r') as f:
                 metadata = json.load(f)
 
             success = True
-            return success, result, statistics, metadata
+            return success, statistics, metadata
         except Exception:
-            return success, {}, {}, {}
+            return success, {}, {}
 
 def main() -> None:
     """
-    Main function to run the benchmarker in Docker mode.
+    Main function to run the SecBench in Docker mode.
 
-    This function serves as the entry point for the benchmarker when executed in docker.
-    It initializes and executes the Benchmarker to analyze a Python 3 script. Finally,
-    it saves the results-<analysis_id>.json, statistics-<analysis_id>.json, and
-    metadata-<analysis_id>.json files in the specified results folder.
+    This function serves as the entry point for the SecBench when executed in docker.
+    It initializes and executes the SecBench to analyze a Python 3 script. Finally,
+    it saves the statistics-<analysis_id>.json and metadata-<analysis_id>.json files
+    in the specified results folder.
 
     Environment Variables Required:
     - ANALYSIS_ID: A unique identifier for the analysis.
@@ -1923,18 +2042,27 @@ def main() -> None:
     PROCESS_TIMEOUT = int(os.getenv('PROCESS_TIMEOUT'))
     PROCESS_WARNING_TIMEOUT = int(os.getenv('PROCESS_WARNING_TIMEOUT'))
 
-    bm = Benchmarker(interval=0.1, cwd=EXPERIMENT_WORKDIR, ishost=False, process_timeout=PROCESS_TIMEOUT,
-                     process_warning_timeout=PROCESS_WARNING_TIMEOUT)
+    bm = SecBench(
+        interval=0.1,
+        cwd=EXPERIMENT_WORKDIR,
+        ishost=False,
+        process_timeout=PROCESS_TIMEOUT,
+        process_warning_timeout=PROCESS_WARNING_TIMEOUT,
+        save_to_file=os.getenv('SAVE_TO_FILE', '1') == '1',
+        streaming_mode=os.getenv('STREAMING_MODE', '0') == '1'
+    )
     result = bm.benchmark_script(LANGUAGE, EXPERIMENT_FILE, REQUIREMENTS_FILE)
     if result.get('exit_status') == -1:
         return
+
+    # Reconstruct metrics from live_metrics.csv to compute statistics
+    bm.load_metrics_from_csv()
+
     statistics = bm.get_statistics_basic(with_raw=True)
     metadata = bm.get_metadata()
 
     os.makedirs(RESULTS_FOLDER, exist_ok=True)
 
-    with open(os.path.join(RESULTS_FOLDER, f'result-{ANALYSIS_ID}.json'), 'w') as f:
-        json.dump(result, f, indent=4)
     with open(os.path.join(RESULTS_FOLDER, f'statistics-{ANALYSIS_ID}.json'), 'w') as f:
         json.dump(statistics, f, indent=4)
     with open(os.path.join(RESULTS_FOLDER, f'metadata-{ANALYSIS_ID}.json'), 'w') as f:

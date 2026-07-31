@@ -1,8 +1,8 @@
 """
-Benchmarker Utility Functions
+SecBench Utility Functions
 
 This module provides utility functions for data processing and system monitoring
-within the performance benchmarking engine.
+within the SecBench performance benchmarking engine.
 
 Key Functions:
     current_milli_time: High-precision timestamp generation

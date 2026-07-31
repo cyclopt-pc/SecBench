@@ -224,7 +224,6 @@ def make_consumer_panel(default_amqp_url: str, default_queue: Any, default_cpus:
                 })
             ]),
         ]),
-        html.Div(id="queue-cpus-container", style={"marginTop": "12px", "width": "100%"}),
         html.Div(id="consumer-info-banner", style={"marginTop": "10px", "fontSize": "12px", "color": TEXT_DIM})
     ])
 
@@ -398,27 +397,57 @@ def make_plots_view():
 
 
 def build_figure(
-    timestamps: List[float],
-    traces_data: List[Tuple[List[float], str, str]],
+    traces_data: List[Tuple[List[float], List[Optional[float]], str, str]], # x_vals, y_vals, label, color
     title: str,
     y_label: str = ""
 ) -> go.Figure:
     """Helper to build a styled Plotly figure."""
     fig = go.Figure()
-    for y_values, label, color in traces_data:
+
+    # Determine if this is a byte-based metric
+    name_lower = title.lower()
+    byte_keywords = ["bytes", "rss", "uss", "vms", "shared", "text", "lib", "data", "dirty", "pss", "swap", "cache", "usage", "limit", "memory", "buffers", "available", "free", "cached"]
+    exclude_keywords = ["percent", "rate", "ops", "count", "pgfault", "pgmajfault", "pids"]
+    is_bytes = any(k in name_lower for k in byte_keywords) and not any(e in name_lower for e in exclude_keywords)
+
+    # Find global max to determine scaling
+    max_val = 0.0
+    for _, y_values, _, _ in traces_data:
+        valid_ys = [y for y in y_values if y is not None]
+        if valid_ys:
+            max_val = max(max_val, max(valid_ys))
+
+    scale_factor = 1.0
+    unit = ""
+    if is_bytes:
+        if max_val >= 1024 * 1024 * 1024:
+            scale_factor = 1024 * 1024 * 1024
+            unit = " (GB)"
+        elif max_val >= 1024 * 1024:
+            scale_factor = 1024 * 1024
+            unit = " (MB)"
+        else:
+            unit = " (Bytes)"
+
+    for x_values, y_values, label, color in traces_data:
+        filtered_pairs = [(x, y / scale_factor) for x, y in zip(x_values, y_values) if y is not None]
+        if not filtered_pairs:
+            continue
+        fx, fy = zip(*filtered_pairs)
         fig.add_trace(go.Scattergl(
-            x=timestamps,
-            y=y_values,
+            x=fx,
+            y=fy,
             mode='lines',
             name=label,
             line=dict(color=color, width=1.8)
         ))
 
     show_legend = len(traces_data) > 1
+    axis_y_label = y_label or f"Value{unit}"
     fig.update_layout(
         title=title,
         xaxis_title="Time (ms)",
-        yaxis_title=y_label or "Value",
+        yaxis_title=axis_y_label,
         showlegend=show_legend,
         legend=dict(font=dict(color=TEXT_DIM, size=11)),
         uirevision=title,

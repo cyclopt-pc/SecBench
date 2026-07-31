@@ -35,9 +35,15 @@ import threading
 import queue
 import csv
 import json
+try:
+    import docker
+except ImportError:
+    docker = None
 
-import docker
-from jinja2 import Environment, FileSystemLoader
+try:
+    from jinja2 import Environment, FileSystemLoader
+except ImportError:
+    Environment, FileSystemLoader = None, None
 
 def save_csv(metrics, path, append=False, start_idx=0):
     """Save the metrics dict to a flat CSV file (one row per sample). Supports light incremental append mode."""
@@ -189,7 +195,7 @@ class DockerManager:
         Args:
             output_file_path (str): The path where the generated Dockerfile will be saved.
             paths (list, optional): A list of dictionaries containing source and target paths.
-                Defaults to [{"source": "src/benchmarker", "target": "."}]
+                Defaults to [{"source": "secbench", "target": "."}]
             python_version (str): The version of Python to use. Defaults to '3.8'.
             env_variables (dict, optional): Environment variables for the Dockerfile.
                 Defaults to empty dict.
@@ -202,15 +208,14 @@ class DockerManager:
         print(f'Creating Dockerfile for {language} version {language_version} ...')
 
         if paths is None:
-            paths = [{"source": "src/benchmarker", "target": "."}]
+            paths = [{"source": "secbench", "target": "."}]
 
         if env_variables is None:
             env_variables = {}
 
         env = Environment(loader=FileSystemLoader([
             '.',
-            'src/benchmarker/utils/templates',
-            'benchmarker/utils/templates',
+            'secbench/utils/templates',
             'utils/templates',
             'templates',
             os.path.join(os.path.dirname(os.path.abspath(__file__)), 'templates')
@@ -268,6 +273,33 @@ class DockerManager:
         self.docker_client.images.remove(image.id, force=force)
 
 
+
+    def _init_container_metrics(self):
+        return {
+            "timestamps_s": [],
+            "sample_milliseconds": [],
+            "container_cpu_stats": {
+                "cpu_usage": [], "system_cpu_usage": [],
+                "online_cpus": [], "cpu_percent": [],
+            },
+            "container_memory_stats": {
+                "usage": [], "max_usage": [], "limit": [], "memory_percent": [],
+                "cache": [], "rss": [], "swap": [],
+                "active_anon": [], "inactive_anon": [],
+                "active_file": [], "inactive_file": [],
+                "pgfault": [], "pgmajfault": [],
+            },
+            "container_io_stats": {
+                "read_bytes": {}, "write_bytes": {},
+                "read_ops": {}, "write_ops": {},
+            },
+            "container_network_stats": {},
+            "container_pids_stats": {"current": []},
+            "metadata": {
+                "start_time": int(time.time() * 1000),
+                "end_time": None,
+            },
+        }
 
     def collect_container_metrics(self, container, interval=0.1, stop_event=None, output_folder=None, save_to_file=True):
         """
@@ -421,31 +453,7 @@ class DockerManager:
                 pass
             return result
 
-        metrics = {
-            "timestamps_s": [],
-            "sample_milliseconds": [],
-            "container_cpu_stats": {
-                "cpu_usage": [], "system_cpu_usage": [],
-                "online_cpus": [], "cpu_percent": [],
-            },
-            "container_memory_stats": {
-                "usage": [], "max_usage": [], "limit": [], "memory_percent": [],
-                "cache": [], "rss": [], "swap": [],
-                "active_anon": [], "inactive_anon": [],
-                "active_file": [], "inactive_file": [],
-                "pgfault": [], "pgmajfault": [],
-            },
-            "container_io_stats": {
-                "read_bytes": {}, "write_bytes": {},
-                "read_ops": {}, "write_ops": {},
-            },
-            "container_network_stats": {},
-            "container_pids_stats": {"current": []},
-            "metadata": {
-                "start_time": int(time.time() * 1000),
-                "end_time": None,
-            },
-        }
+        metrics = self._init_container_metrics()
 
         streaming_mode = getattr(self, "streaming_mode", False)
         save_to_file = getattr(self, "save_to_file", save_to_file)
@@ -457,7 +465,6 @@ class DockerManager:
             connection, channel = self._connect_to_AMQP()
 
         last_data_exportation = time.time()
-        last_csv_idx = 0
         prev_cpu_ns = prev_sys_ns = 0
         first = True
         start_time = time.time()
@@ -482,7 +489,7 @@ class DockerManager:
                     cpu_delta = curr_cpu_ns - prev_cpu_ns
                     sys_delta = curr_sys_ns - prev_sys_ns
                     if sys_delta > 0:
-                        cpu_percent = (cpu_delta * TOTAL_SYSTEM_CPUS) / (sys_delta * ONLINE_CPUS) * 100.0
+                        cpu_percent = (cpu_delta * TOTAL_SYSTEM_CPUS) / sys_delta * 100.0
                 prev_cpu_ns = curr_cpu_ns
                 prev_sys_ns = curr_sys_ns
                 first = False
@@ -541,19 +548,11 @@ class DockerManager:
                 # Periodic live CSV export & AMQP streaming flush
                 if (streaming_mode or save_to_file) and (time.time() - last_data_exportation >= update_interval):
                     if streaming_mode and hasattr(self, "_send_metrics_to_AMQP"):
-                        amqp_payload = {
-                            "sample_milliseconds": [sample_ms],
-                            "container_cpu_percent": [cpu_percent],
-                            "container_mem_usage": [mem["usage"]],
-                            "container_mem_rss": [mem["rss"]],
-                            "container_mem_percent": [mem_pct],
-                            "container_pids_current": [pids_current]
-                        }
-                        connection, channel = self._send_metrics_to_AMQP(connection, channel, amqp_payload, amqp_buffer)
+                        connection, channel = self._send_metrics_to_AMQP(connection, channel, metrics, amqp_buffer)
                     if save_to_file and output_folder:
                         csv_path = os.path.join(output_folder, "container_metrics.csv")
-                        save_csv(metrics, csv_path, append=True, start_idx=last_csv_idx)
-                        last_csv_idx = len(metrics["timestamps_s"])
+                        save_csv(metrics, csv_path, append=True, start_idx=0)
+                        metrics = self._init_container_metrics()
                     last_data_exportation = time.time()
 
                 elapsed = time.time() - loop_start
@@ -574,12 +573,9 @@ class DockerManager:
             except Exception:
                 pass
 
-        # Final teardown flush of remaining samples
         if save_to_file and output_folder:
             csv_path = os.path.join(output_folder, "container_metrics.csv")
-            json_path = os.path.join(output_folder, "container_metrics.json")
-            save_csv(metrics, csv_path, append=True, start_idx=last_csv_idx)
-            save_json(metrics, json_path)
+            save_csv(metrics, csv_path, append=True, start_idx=0)
 
         return metrics
 
@@ -653,7 +649,7 @@ class DockerManager:
         sys_delta = sys_ns - prev_sys
 
         if sys_delta > 0 and cpu_delta >= 0:
-            cpu_percent = round((cpu_delta / sys_delta) * ONLINE_CPUS * 100.0, 2)
+            cpu_percent = round((cpu_delta / sys_delta) * TOTAL_SYSTEM_CPUS * 100.0, 2)
         else:
             cpu_percent = 0.0
 
@@ -814,6 +810,9 @@ class DockerManager:
         env_vars['HOST_GID'] = str(os.getgid())
 
         output_folder = os.path.abspath(output_folder)
+        folder_name = os.path.basename(os.path.dirname(output_folder))
+        if not folder_name:
+            folder_name = 'code_runner'
 
         print(f"Running container container_raise_{experiment_id} with {self.cpu_limit} CPUs" +
               f" and {self.mem_limit}b of RAM...")
@@ -826,7 +825,7 @@ class DockerManager:
                 {
                     'Type': 'bind',
                     'Source': output_folder,
-                    'Target': '/workspace/code_runner/results',
+                    'Target': f'/workspace/{folder_name}/results',
                     "ReadOnly": False
                 },
             ],
