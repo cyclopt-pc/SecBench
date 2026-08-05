@@ -14,7 +14,7 @@ setup(
         "pika",
         "docker",
         "jinja2",
-        "pynvml"
+        "nvidia-ml-py"
     ],
     python_requires=">=3.8",
 )

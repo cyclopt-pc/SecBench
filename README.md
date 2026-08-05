@@ -126,6 +126,10 @@ When the package runs inside a Docker container, `secbench/secbench.py` expects 
 - `LANGUAGE`
 - `PROCESS_TIMEOUT`
 - `PROCESS_WARNING_TIMEOUT`
+- `SAVE_TO_FILE` (optional)
+- `STREAMING_MODE` (optional)
+- `AMQP_URL` (optional)
+- `QUEUE_NAME` (optional)
 
 In that mode the tool benchmarks the configured script, then writes:
 
