@@ -11,15 +11,19 @@
 - Optional live CSV output and AMQP metric streaming.
 - Optional Docker and gVisor execution support.
 
-## Requirements
+## Installation
 
-Install the runtime dependencies used by the package:
+To install SecBench for use in your own projects, clone the repository and install it via pip:
 
 ```bash
-pip install numpy psutil matplotlib python-dotenv pika docker jinja2 pynvml
+git clone https://github.com/Eleftherk/SecBench.git
+cd SecBench
+pip install -e .
 ```
 
-Optional runtimes:
+This will automatically install all necessary dependencies (including `numpy`, `psutil`, `docker`, etc.) and make the `secbench` module available globally.
+
+### Optional runtimes:
 
 - Python for script benchmarking.
 - Node.js for `package.json`-based script benchmarking.
@@ -61,6 +65,18 @@ results = bm.benchmark_script(
     language="python",
     main_script="examples/my_script.py",
     requirements_file="examples/requirements.txt",
+)
+```
+
+To run a script in an isolated Docker container, use `benchmark_script_docker`:
+
+```python
+results = bm.benchmark_script_docker(
+    analysis_id="exp-1",
+    language="python",
+    language_version="3.9",
+    main_script="main.py",
+    requirements_file="requirements.txt"
 )
 ```
 
@@ -132,3 +148,26 @@ When live mode is enabled, the tool can also write periodic CSV output and publi
 
 - GPU collection is enabled automatically when `pynvml` is available and an NVIDIA GPU is detected.
 - The package is intentionally lightweight and is meant to be used as a library from your own scripts or notebooks.
+
+## Reproducing the Paper Examples
+
+To reproduce the examples presented in the SoftwareX manuscript, navigate to the respective example directories and execute the relevant scripts:
+
+1. **Secure Sandboxed Execution (Example 1):**
+   ```bash
+   cd example_1
+   python3 run_experiment.py
+   ```
+
+2. **Hybrid PID-Plus-Container Monitoring (Example 2):**
+   ```bash
+   cd example_2
+   python3 run_experiment.py
+   ```
+
+3. **Observer Effect Validation:**
+   ```bash
+   cd observer_effect_validation
+   python3 run_experiment.py
+   # Additional scripts are available in this directory for prometheus comparisons
+   ```
