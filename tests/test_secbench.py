@@ -1,11 +1,444 @@
 import pytest
 import sys
 import os
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import time
+import csv
+import json
+import subprocess
+import psutil
+import numpy as np
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
 
 from secbench.secbench import SecBench
+from monitoring_gui.consumer import consumer_manager
 
-def test_secbench_initialization():
-    bm = SecBench(interval=0.5)
-    assert bm is not None
-    assert bm.interval == 0.5
+class TestInitialization:
+    def test_all_constructor_params(self):
+        bm = SecBench(
+            interval=0.15,
+            cwd="/tmp",
+            ishost=True,
+            execution_environment='host',
+            root_folder_path='.',
+            process_timeout=500,
+            process_warning_timeout=100,
+            cpu_limit=2,
+            mem_limit='4g',
+            exclude_non_aggregated=True,
+            save_to_file=True,
+            streaming_mode=False
+        )
+        assert bm.interval == 0.15
+        assert bm.cwd == "/tmp"
+        assert bm.is_docker_exec is False
+        assert bm.process_timeout == 500
+        assert bm.process_warning_timeout == 100
+        assert bm.exclude_non_aggregated is True
+        assert bm.save_to_file is True
+        assert bm.streaming_mode is False
+
+    def test_default_values(self):
+        bm = SecBench()
+        assert bm.interval == 0.1
+        assert bm.cwd == '.'
+        assert bm.is_docker_exec is False
+        assert bm.process_timeout == 3600
+        assert bm.process_warning_timeout == 1200
+        assert bm.exclude_non_aggregated is False
+        assert bm.save_to_file is True
+        assert bm.streaming_mode is False
+        assert isinstance(bm.gpu_available, bool)
+
+
+class TestBenchmarkCommand:
+    def test_cpu_intensive_happy_path(self, secbench_env, workloads_dir):
+        tmp_path = secbench_env["tmp_path"]
+        bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
+        script_path = workloads_dir / "cpu_intensive.py"
+        
+        results = bm.benchmark_command(f"{sys.executable} {script_path}")
+        assert results is not None
+        assert results["exit_status"] == 0
+        assert results["terminated"] is False
+        assert "RESULT:" in results["std_out"]
+        
+        stats = bm.get_statistics_basic()
+        assert stats["numericals"]["cpu_avg"] >= 0
+        assert stats["numericals"]["memory_max_rss_mb"] > 0
+        assert stats["numericals"]["execution_time"] > 0
+
+    def test_multiprocessing_child_tree(self, secbench_env, workloads_dir):
+        tmp_path = secbench_env["tmp_path"]
+        bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
+        script_path = workloads_dir / "multiprocess_workers.py"
+        
+        results = bm.benchmark_command(f"{sys.executable} {script_path}")
+        assert results is not None
+        assert results["exit_status"] == 0
+        assert "WORKER:" in results["std_out"]
+        assert "DONE" in results["std_out"]
+
+    def test_timeout_kills_process(self, secbench_env, workloads_dir):
+        tmp_path = secbench_env["tmp_path"]
+        bm = SecBench(interval=0.05, save_to_file=False, process_timeout=1, process_warning_timeout=1, cwd=str(tmp_path))
+        script_path = workloads_dir / "wait_forever.py"
+        
+        results = bm.benchmark_command(f"{sys.executable} {script_path}")
+        assert results["exit_status"] == -1
+        assert results["terminated"] is True
+
+    def test_nonexistent_command(self, secbench_env):
+        tmp_path = secbench_env["tmp_path"]
+        bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
+        
+        with pytest.raises(FileNotFoundError):
+            bm.benchmark_command("nonexistent_binary_xyz_abc")
+
+    def test_env_vars_passthrough(self, secbench_env, workloads_dir):
+        tmp_path = secbench_env["tmp_path"]
+        bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
+        script_path = workloads_dir / "env_echo.py"
+        
+        results = bm.benchmark_command(f"{sys.executable} {script_path}", env_vars={"MY_VAR": "test_hello", "MY_NUM": "42"})
+        assert results["exit_status"] == 0
+        assert "MY_VAR=test_hello" in results["std_out"]
+        assert "MY_NUM=42" in results["std_out"]
+
+
+class TestBenchmarkScript:
+    def test_python_happy_path(self, secbench_env, workloads_dir):
+        tmp_path = secbench_env["tmp_path"]
+        bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
+        script_path = workloads_dir / "cpu_intensive.py"
+        req_path = workloads_dir / "requirements.txt"
+        
+        results = bm.benchmark_script("python", str(script_path), str(req_path))
+        assert results is not None
+        assert results["exit_status"] == 0
+        assert "RESULT:" in results["std_out"]
+
+    def test_python_wrong_script_path(self, secbench_env, workloads_dir):
+        tmp_path = secbench_env["tmp_path"]
+        bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
+        req_path = workloads_dir / "requirements.txt"
+        
+        results = bm.benchmark_script("python", "nonexistent_script.py", str(req_path))
+        assert results["exit_status"] != 0
+
+    def test_python_wrong_requirements(self, secbench_env, workloads_dir):
+        tmp_path = secbench_env["tmp_path"]
+        bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
+        script_path = workloads_dir / "cpu_intensive.py"
+        
+        results = bm.benchmark_script("python", str(script_path), "nonexistent_reqs.txt")
+        assert results["exit_status"] != 0
+
+
+class TestBenchmarkPids:
+    def test_attach_to_cpu_intensive_pid(self, secbench_env, workloads_dir):
+        tmp_path = secbench_env["tmp_path"]
+        bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
+        script_path = workloads_dir / "cpu_intensive.py"
+        
+        # Start command in background
+        proc = subprocess.Popen([sys.executable, str(script_path)])
+        try:
+            results = bm.benchmark_pids([proc.pid])
+            assert results is not None
+            assert results["exit_status"] == 0
+        finally:
+            proc.kill()
+            proc.wait()
+
+    def test_invalid_pid_graceful(self, secbench_env):
+        tmp_path = secbench_env["tmp_path"]
+        bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
+        results = bm.benchmark_pids([999999])
+        assert results["exit_status"] == -1
+        assert "No valid PIDs to monitor" in results["err_out"]
+
+    def test_mixed_valid_invalid_pids(self, secbench_env, workloads_dir):
+        tmp_path = secbench_env["tmp_path"]
+        bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
+        script_path = workloads_dir / "cpu_intensive.py"
+        
+        proc = subprocess.Popen([sys.executable, str(script_path)])
+        try:
+            results = bm.benchmark_pids([proc.pid, 999999])
+            assert results is not None
+            assert results["exit_status"] == 0
+        finally:
+            proc.kill()
+            proc.wait()
+
+    def test_multiple_valid_pids(self, secbench_env, workloads_dir):
+        tmp_path = secbench_env["tmp_path"]
+        bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
+        script_path = workloads_dir / "cpu_intensive.py"
+        
+        proc1 = subprocess.Popen([sys.executable, str(script_path)])
+        proc2 = subprocess.Popen([sys.executable, str(script_path)])
+        try:
+            results = bm.benchmark_pids([proc1.pid, proc2.pid])
+            assert results is not None
+            assert results["exit_status"] == 0
+        finally:
+            proc1.kill()
+            proc2.kill()
+            proc1.wait()
+            proc2.wait()
+
+
+class TestBenchmarkSystem:
+    def test_system_monitoring_ctrl_c(self, secbench_env, monkeypatch):
+        tmp_path = secbench_env["tmp_path"]
+        bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
+        
+        def mock_sleep(secs):
+            raise KeyboardInterrupt()
+        monkeypatch.setattr(time, "sleep", mock_sleep)
+        
+        results = bm.benchmark_system()
+        assert results is not None
+        assert results["execution_start"] > 0
+
+    def test_system_metrics_structure(self, secbench_env, monkeypatch):
+        tmp_path = secbench_env["tmp_path"]
+        bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
+        
+        def mock_sleep(secs):
+            raise KeyboardInterrupt()
+        monkeypatch.setattr(time, "sleep", mock_sleep)
+        
+        results = bm.benchmark_system()
+        assert "sys_cpu_times" in results
+        assert "sys_virtual_memory" in results
+        assert "sys_disk_io_counters" in results
+
+
+class TestStatistics:
+    def test_statistics_basic_structure(self, secbench_env, workloads_dir):
+        tmp_path = secbench_env["tmp_path"]
+        bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
+        script_path = workloads_dir / "cpu_intensive.py"
+        
+        bm.benchmark_command(f"{sys.executable} {script_path}")
+        stats = bm.get_statistics_basic()
+        
+        assert "timeseries" in stats
+        assert "numericals" in stats
+        assert "metadata" in stats
+        
+        timeseries = stats["timeseries"]
+        assert "timestamps_s" in timeseries
+        assert "cpu_percentages_norm" in timeseries
+        assert "memory_values_rss_mb" in timeseries
+        assert "memory_values_uss_mb" in timeseries
+
+    def test_statistics_basic_values_nonzero(self, secbench_env, workloads_dir):
+        tmp_path = secbench_env["tmp_path"]
+        bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
+        script_path = workloads_dir / "cpu_intensive.py"
+        
+        bm.benchmark_command(f"{sys.executable} {script_path}")
+        stats = bm.get_statistics_basic()
+        
+        numericals = stats["numericals"]
+        assert numericals["execution_time"] > 0
+        assert numericals["memory_max_rss_mb"] > 10 # Since we allocated 50MB
+        assert numericals["cpu_avg"] >= 0
+
+    def test_statistics_basic_with_raw(self, secbench_env, workloads_dir):
+        tmp_path = secbench_env["tmp_path"]
+        bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
+        script_path = workloads_dir / "cpu_intensive.py"
+        
+        bm.benchmark_command(f"{sys.executable} {script_path}")
+        stats = bm.get_statistics_basic(with_raw=True)
+        assert "raw" in stats
+
+    def test_statistics_full_structure(self, secbench_env, workloads_dir):
+        tmp_path = secbench_env["tmp_path"]
+        bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
+        script_path = workloads_dir / "cpu_intensive.py"
+        
+        bm.benchmark_command(f"{sys.executable} {script_path}")
+        stats = bm.get_statistics_full()
+        
+        assert "timeseries" in stats
+        assert "numericals" in stats
+        assert "metadata" in stats
+        
+        ts = stats["timeseries"]
+        assert "cpu_percentages_moving_avg" in ts
+        assert "memory_values_rss_mb_moving_avg" in ts
+        assert "memory_values_uss_mb_moving_avg" in ts
+        assert "total_read_mb_moving_avg" in ts
+        assert "total_write_mb_moving_avg" in ts
+
+    def test_get_raw_results_keys(self, secbench_env, workloads_dir):
+        tmp_path = secbench_env["tmp_path"]
+        bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
+        script_path = workloads_dir / "cpu_intensive.py"
+        
+        bm.benchmark_command(f"{sys.executable} {script_path}")
+        raw = bm.get_raw_results()
+        
+        assert isinstance(raw["sample_milliseconds"], list)
+        assert isinstance(raw["cpu_percentages"], list)
+        assert isinstance(raw["memory_values"], list)
+        assert isinstance(raw["io_values"], list)
+        assert "sys_cpu_times" in raw
+        assert "sys_virtual_memory" in raw
+
+    def test_get_metadata_keys(self, secbench_env, workloads_dir):
+        tmp_path = secbench_env["tmp_path"]
+        bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
+        script_path = workloads_dir / "cpu_intensive.py"
+        
+        bm.benchmark_command(f"{sys.executable} {script_path}")
+        meta = bm.get_metadata()
+        
+        expected_keys = {"target_process_pid", "execution_start", "execution_end", "exit_status",
+                         "std_out", "err_out", "terminated", "skip_benchmarking"}
+        assert set(meta.keys()) == expected_keys
+
+
+class TestPlotStatistics:
+    def test_plot_creates_figures(self, secbench_env, workloads_dir):
+        tmp_path = secbench_env["tmp_path"]
+        bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
+        script_path = workloads_dir / "cpu_intensive.py"
+        
+        bm.benchmark_command(f"{sys.executable} {script_path}")
+        
+        plt.close('all')
+        before = len(plt.get_fignums())
+        bm.plot_statistics()
+        after = len(plt.get_fignums())
+        assert after > before
+
+
+class TestCSVExport:
+    def test_csv_created_with_headers(self, secbench_env, workloads_dir):
+        tmp_path = secbench_env["tmp_path"]
+        bm = SecBench(interval=0.05, save_to_file=True, cwd=str(tmp_path))
+        script_path = workloads_dir / "cpu_intensive.py"
+        
+        bm.benchmark_command(f"{sys.executable} {script_path}")
+        csv_file = tmp_path / "results" / "live_metrics.csv"
+        
+        assert csv_file.exists()
+        with open(csv_file, "r") as f:
+            reader = csv.reader(f)
+            headers = next(reader)
+            assert "sample_milliseconds" in headers
+            assert "cpu_percentages" in headers
+
+    def test_csv_has_data_rows(self, secbench_env, workloads_dir):
+        tmp_path = secbench_env["tmp_path"]
+        bm = SecBench(interval=0.05, save_to_file=True, cwd=str(tmp_path))
+        script_path = workloads_dir / "cpu_intensive.py"
+        
+        bm.benchmark_command(f"{sys.executable} {script_path}")
+        csv_file = tmp_path / "results" / "live_metrics.csv"
+        
+        with open(csv_file, "r") as f:
+            reader = csv.reader(f)
+            headers = next(reader)
+            first_data_row = next(reader)
+            assert len(first_data_row) == len(headers)
+            assert int(first_data_row[headers.index("sample_milliseconds")]) > 0
+
+
+class TestCSVReload:
+    def test_csv_round_trip(self, secbench_env, workloads_dir):
+        tmp_path = secbench_env["tmp_path"]
+        bm = SecBench(interval=0.05, save_to_file=True, cwd=str(tmp_path))
+        script_path = workloads_dir / "cpu_intensive.py"
+        
+        # Execute, exporting CSV
+        bm.benchmark_command(f"{sys.executable} {script_path}")
+        bm.load_metrics_from_csv()
+        stats_orig = bm.get_statistics_basic()
+        
+        # Create a fresh benchmarker and reload metrics from CSV
+        bm2 = SecBench(interval=0.05, cwd=str(tmp_path))
+        # Set dummy metadata values so reload doesn't crash on statistics computation
+        bm2._init_shared_dict()
+        bm2.shared_process_dict["execution_start"] = bm.shared_process_dict["execution_start"]
+        bm2.shared_process_dict["execution_end"] = bm.shared_process_dict["execution_end"]
+        bm2.shared_process_dict["exit_status"] = bm.shared_process_dict["exit_status"]
+        bm2.shared_process_dict["std_out"] = bm.shared_process_dict["std_out"]
+        bm2.shared_process_dict["err_out"] = bm.shared_process_dict["err_out"]
+        bm2.shared_process_dict["terminated"] = bm.shared_process_dict["terminated"]
+        bm2.shared_process_dict["skip_benchmarking"] = bm.shared_process_dict["skip_benchmarking"]
+        
+        bm2.load_metrics_from_csv()
+        stats_reloaded = bm2.get_statistics_basic()
+        
+        assert stats_reloaded["numericals"]["execution_time"] == stats_orig["numericals"]["execution_time"]
+        assert stats_reloaded["numericals"]["memory_max_rss_mb"] == stats_orig["numericals"]["memory_max_rss_mb"]
+        assert np.isclose(stats_reloaded["numericals"]["cpu_avg"], stats_orig["numericals"]["cpu_avg"], atol=1.0)
+
+
+class TestLoadDockerResults:
+    def test_load_docker_results_success(self, secbench_env):
+        tmp_path = secbench_env["tmp_path"]
+        analysis_id = "test_analysis_123"
+        results_dir = tmp_path / "results_docker"
+        results_dir.mkdir(parents=True, exist_ok=True)
+        
+        stats_data = {"numericals": {"cpu_avg": 42.0}}
+        meta_data = {"exit_status": 0}
+        
+        with open(results_dir / f"statistics-{analysis_id}.json", "w") as f:
+            json.dump(stats_data, f)
+        with open(results_dir / f"metadata-{analysis_id}.json", "w") as f:
+            json.dump(meta_data, f)
+            
+        bm = SecBench()
+        success, stats, meta = bm.load_docker_results(str(results_dir), analysis_id)
+        assert success is True
+        assert stats["numericals"]["cpu_avg"] == 42.0
+        assert meta["exit_status"] == 0
+
+    def test_load_docker_results_missing(self):
+        bm = SecBench()
+        success, stats, meta = bm.load_docker_results("/nonexistent/folder", "invalid_id")
+        assert success is False
+        assert stats == {}
+        assert meta == {}
+
+
+class TestAMQPConnectionFailure:
+    def test_amqp_bogus_url_no_crash(self, secbench_env):
+        tmp_path = secbench_env["tmp_path"]
+        bm = SecBench(interval=0.05, save_to_file=False, streaming_mode=True, cwd=str(tmp_path))
+        bm.amqp_url = "amqp://bogus_guest:bogus_pass@localhost:9999/%2F"
+        bm.queue_name = "test_bogus_queue"
+        
+        # Verify that it doesn't crash but exits or continues gracefully
+        results = bm.benchmark_command("echo hello_bogus")
+        assert results is not None
+        assert results["exit_status"] == 0
+
+
+class TestConsumerManager:
+    def test_parse_queues_string(self):
+        res = consumer_manager.parse_queues("q1,q2:4,q3")
+        assert res == {"q1": 1, "q2": 4, "q3": 1}
+
+    def test_parse_queues_dict(self):
+        res = consumer_manager.parse_queues({"queue_a": 2, "queue_b": "invalid_cpu"})
+        assert res == {"queue_a": 2, "queue_b": 1}
+
+    def test_parse_queues_list(self):
+        res = consumer_manager.parse_queues(["q1:2", "q2"])
+        assert res == {"q1": 2, "q2": 1}
+
+    def test_manager_status_stopped(self):
+        status = consumer_manager.get_status()
+        assert status["overall_status"] == "STOPPED"

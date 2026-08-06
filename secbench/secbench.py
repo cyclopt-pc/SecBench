@@ -201,7 +201,7 @@ class SecBench(DockerManager):
             success = False
             return success, result_2.stderr
         else:
-            print("Requirements installed successfully!.!")
+            print("Requirements installed successfully!")
         # Create a wrapper script with a unique name that loads renv and sources the original script
         # This ensures renv environment is active when the script runs
         unique_id = str(int(time.time() * 1000000))  # microseconds timestamp
@@ -247,7 +247,7 @@ class SecBench(DockerManager):
             success = False
             return success, result.stderr
         else:
-            print("Requirements installed successfully!.!")
+            print("Requirements installed successfully!")
 
         command = f"node {script}"
 

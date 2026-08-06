@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=61.0.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "secbench"
+version = "1.0.0"
+description = "A secure benchmarker tool for comprehensive high-frequency system monitoring and safe script execution"
+readme = "README.md"
+authors = [
+    { name = "Eleftherios", email = "eleftherk@ece.auth.gr" }
+]
+license = { text = "GPL-3.0-only" }
+requires-python = ">=3.8"
+dependencies = [
+    "numpy",
+    "psutil",
+    "matplotlib",
+    "python-dotenv",
+    "pika",
+    "docker",
+    "jinja2",
+    "nvidia-ml-py",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["secbench*", "monitoring_gui*"]
