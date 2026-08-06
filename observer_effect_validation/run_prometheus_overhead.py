@@ -164,8 +164,8 @@ scrape_configs:
         reader = csv.DictReader(f)
         for row in reader:
             try:
-                cpu_val = row.get("cpu_percentages")
-                mem_val = row.get("memory_values_rss")
+                cpu_val = row.get("container_metrics_cpu_percent")
+                mem_val = row.get("container_metrics_memory_current")
                 if cpu_val and mem_val:
                     cpu_values.append(float(cpu_val))
                     rss_values.append(float(mem_val) / (1024 * 1024))

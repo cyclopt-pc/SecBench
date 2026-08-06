@@ -1,7 +1,9 @@
 import os
 import sys
 import re
-import csv
+import statistics
+
+from experiment_utils import read_metric_means
 
 current_dir = os.path.dirname(os.path.abspath(__file__))
 parent_dir = os.path.dirname(current_dir)
@@ -14,41 +16,35 @@ experiments = {
     "exp_1s_all": {"label": "SecBench 1.0s All", "interval": 1.0, "path": "results_exp_1s_all_B"},
     "exp_0.1s_all": {"label": "SecBench 0.1s All", "interval": 0.1, "path": "results_exp_0.1s_all_B"},
     "exp_0.1s_2c": {"label": "SecBench 0.1s 2c", "interval": 0.1, "path": "results_exp_0.1s_2c_B"},
-    "prom_only": {"label": "Prometheus Stack (3 Cont.)", "interval": 1.0, "path": "results_prom_only_B"},
+    "prom_only": {"label": "Prometheus Stack (3 Cont.)", "interval": 1.0, "path": "results_prom_only_B", "source": "container"},
 }
 
 csv_data = {}
-discard_seconds = 15.0
+num_runs = 6
 
 for name, info in experiments.items():
-    csv_file = os.path.join(current_dir, info["path"], "results", "live_metrics.csv")
-    if not os.path.exists(csv_file):
-        csv_data[name] = None
-        continue
+    run_results = []
+    for run_index in range(1, num_runs + 1):
+        csv_file = os.path.join(
+            current_dir,
+            f"{info['path']}_run{run_index}",
+            "results",
+            "live_metrics.csv",
+        )
+        if not os.path.exists(csv_file):
+            raise FileNotFoundError(f"missing canonical replicate: {csv_file}")
+        run_results.append(
+            read_metric_means(csv_file, source=info.get("source", "process"))
+        )
 
-    discard_rows = int(discard_seconds / 1.0) # Observer B always runs at 1.0s interval
-    cpu_values = []
-    rss_values = []
-    with open(csv_file, "r") as f:
-        reader = csv.DictReader(f)
-        rows = list(reader)
-        steady_rows = rows[discard_rows:]
-        for row in steady_rows:
-            try:
-                cpu_val = row.get("cpu_percentages")
-                mem_val = row.get("memory_values_rss")
-                if cpu_val and mem_val:
-                    cpu_values.append(float(cpu_val))
-                    rss_values.append(float(mem_val) / (1024 * 1024))
-            except Exception:
-                pass
-
-    if cpu_values:
-        avg_cpu = sum(cpu_values) / len(cpu_values)
-        avg_rss = sum(rss_values) / len(rss_values)
-        csv_data[name] = {"cpu": round(avg_cpu, 2), "rss": round(avg_rss, 2)}
-    else:
-        csv_data[name] = None
+    cpu_means = [result["avg_cpu"] for result in run_results]
+    ram_means = [result["avg_ram_mb"] for result in run_results]
+    csv_data[name] = {
+        "cpu": round(statistics.mean(cpu_means), 2),
+        "rss": round(statistics.mean(ram_means), 2),
+        "cpu_std": round(statistics.stdev(cpu_means), 2),
+        "ram_std": round(statistics.stdev(ram_means), 2),
+    }
 
 # 2. Parse paper.tex table
 if not os.path.exists(paper_path):

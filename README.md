@@ -127,6 +127,26 @@ results = bm.benchmark_hybrid(
 )
 ```
 
+Hybrid samples preserve their sources instead of inserting cgroup values into
+the process fields:
+
+```python
+results["memory_values"]       # PID tree only
+results["container_metrics"]   # selected container cgroups
+results["aggregated_metrics"]  # compatible PID + container calculations
+```
+
+The two additional fields are present only when at least one requested
+container is accessible. `aggregated_metrics["memory_total_estimate"]` is
+defined as process PSS plus container `memory.current`; it is an estimate, not
+RSS or VMS. SecBench rejects a monitored PID that is already inside a selected
+container to avoid double counting.
+
+Pass only independent process roots in `pids`; descendants are discovered
+recursively. If both a parent and its child are supplied, the child is removed
+from the root list. For bounded collection, pass `duration=<seconds>` so the
+collector stops and flushes pending CSV/AMQP output cleanly.
+
 ### 6. Monitor the whole system
 ```python
 bm = SecBench(interval=1.0)
@@ -166,10 +186,23 @@ In that mode, the tool benchmarks the configured script, then writes:
 ### Local CSV Telemetry (`live_metrics.csv`)
 If `save_to_file=True`, the telemetry engine saves periodic snapshots:
 ```csv
-timestamp,cpu_percentages,memory_values_rss,memory_values_vms,disk_read_bytes,disk_write_bytes,net_bytes_sent,net_bytes_recv
-1722880000.1,2.4,374218752,389025792,0,4096,128,256
-1722880000.2,2.6,374974464,389156864,0,0,256,512
+sample_milliseconds,cpu_percentages,memory_values_rss,memory_values_pss,container_metrics_memory_current,container_metrics_memory_anon,aggregated_metrics_memory_total_estimate
+1722880000100,2.4,104857600,94371840,209715200,157286400,304087040
+1722880000200,2.6,105906176,95420416,210763776,158334976,306184192
 ```
+
+The hybrid container memory names follow cgroup v2 directly:
+
+| Result field | Source and meaning |
+|---|---|
+| `container_metrics_memory_current` | `memory.current`, memory currently charged to the selected cgroups |
+| `container_metrics_memory_anon` | `memory.stat[anon]`, anonymous memory |
+| `container_metrics_memory_file` | `memory.stat[file]`, filesystem-backed/file-cache memory |
+| `container_metrics_memory_swap` | `memory.swap.current`, current swap usage |
+
+Cgroup v2 does not expose container virtual-memory size, so there is no
+container VMS field. Secure Docker/gVisor execution uses the same definitions
+under its standalone `container_memory_stats` result section.
 
 ### JSON Summary Result (`result-<analysis_id>.json`)
 ```json
@@ -223,6 +256,10 @@ To reproduce the examples presented in the SoftwareX manuscript, navigate to the
 3. **Observer Effect Validation (Table 5 & Prometheus Comparison):**
    ```bash
    cd observer_effect_validation
-   python3 run_experiment.py
-   # Additional scripts are available in this directory for prometheus replicates comparison
+   python3 run_replicates.py
+   python3 calculate_stats.py
    ```
+
+   The replicate runner creates the complete six-run canonical dataset. See
+   `observer_effect_validation/README.md` for A/B roles, validation, and the
+   legacy exploratory scripts that must not feed the manuscript.

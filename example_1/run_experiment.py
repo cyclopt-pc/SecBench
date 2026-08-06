@@ -32,7 +32,7 @@ def main():
     run_success, dockerfile_path, results_folder_path, container_logs, container_metrics = bm.benchmark_script_docker(
         analysis_id="exp-1",
         language="python",
-        language_version="3.9",
+        language_version="3.9@sha256:da5aee29682d12a6649f51c8d6f15b87deb3e6c524b923c41d0cb3304d07c913",
         main_script="main.py",
         requirements_file="requirements.txt",
     )
@@ -54,4 +54,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

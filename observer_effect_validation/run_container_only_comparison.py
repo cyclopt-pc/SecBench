@@ -2,7 +2,6 @@ import os
 import sys
 import time
 import docker
-import csv
 import shutil
 import multiprocessing
 
@@ -12,20 +11,30 @@ parent_dir = os.path.dirname(current_dir)
 sys.path.append(parent_dir)
 
 from secbench import SecBench
+from experiment_utils import (
+    CADVISOR_IMAGE,
+    NODE_EXPORTER_IMAGE,
+    PROMETHEUS_IMAGE,
+    WORKER_IMAGE,
+    read_metric_means,
+    validate_columns,
+    write_run_metadata,
+    write_validation,
+)
 
-def run_secbench_A(container_names, cwd, interval):
+def run_secbench_A(container_names, cwd, interval, duration):
     sys.path.append(parent_dir)
     from secbench import SecBench
     print(f"[SecBench A] Starting monitor (interval={interval}s)...")
     bm_A = SecBench(interval=interval, cwd=cwd, save_to_file=True)
-    bm_A.benchmark_hybrid(pids=[], containers=container_names)
+    bm_A.benchmark_hybrid(pids=[], containers=container_names, duration=duration)
     print("[SecBench A] Monitoring finished.")
 
-def run_secbench_B(pids, containers, cwd, interval):
+def run_secbench_B(pids, containers, cwd, interval, duration):
     sys.path.append(parent_dir)
     from secbench import SecBench
     bm_B = SecBench(interval=interval, cwd=cwd, save_to_file=True)
-    bm_B.benchmark_hybrid(pids=pids, containers=containers)
+    bm_B.benchmark_hybrid(pids=pids, containers=containers, duration=duration)
     print("[SecBench B] Monitoring finished.")
 
 def clean_containers(client, names):
@@ -59,43 +68,62 @@ def run_secbench_test(duration=120, interval=1.0, folder_suffix="1s"):
     # 1. Start 4 worker containers
     print("[Setup] Starting 4 workload worker containers...")
     volumes_worker = {os.path.join(current_dir, "worker.py"): {'bind': '/worker.py', 'mode': 'ro'}}
+    worker_containers = []
     for name in worker_names:
-        client.containers.run(
-            image="python:3.11-slim",
+        worker_containers.append(client.containers.run(
+            image=WORKER_IMAGE,
             command=["python", "/worker.py", str(duration + 20)],
             volumes=volumes_worker,
             name=name,
             detach=True
-        )
+        ))
 
     # 2. Start SecBench A (monitoring the 4 containers)
     secbench_A_proc = multiprocessing.Process(
         target=run_secbench_A,
-        args=(worker_names, cwd_A, interval)
+        args=(worker_names, cwd_A, interval, duration + 5)
     )
     secbench_A_proc.start()
     secbench_A_pid = secbench_A_proc.pid
     time.sleep(1.5)
 
-    # Get SecBench A child PIDs
+    # B receives only A's independent root. SecBench discovers descendants.
     secbench_A_pids = [secbench_A_pid]
-    try:
-        proc = psutil_proc = psutil = __import__('psutil').Process(secbench_A_pid)
-        for child in proc.children(recursive=True):
-            secbench_A_pids.append(child.pid)
-    except Exception:
-        pass
+
+    replicate = int(os.getenv("SECBENCH_REPLICATE", "0"))
+    common_config = {
+        "replicate": replicate,
+        "duration_seconds": duration,
+        "warmup_seconds": 15.0,
+        "workload": "four_container_workers",
+        "worker_containers": 4,
+    }
+    write_run_metadata(
+        cwd_A,
+        parent_dir,
+        {**common_config, "role": "A", "sampling_interval_seconds": interval},
+        worker_containers,
+    )
+    write_run_metadata(
+        cwd_B,
+        parent_dir,
+        {**common_config, "role": "B", "sampling_interval_seconds": 1.0,
+         "ram_accounting": "process_tree_rss"},
+    )
 
     # 3. Start SecBench B (monitoring SecBench A overhead)
     secbench_B_proc = multiprocessing.Process(
         target=run_secbench_B,
-        args=(secbench_A_pids, [], cwd_B, 1.0)
+        args=(secbench_A_pids, [], cwd_B, 1.0, duration)
     )
     secbench_B_proc.start()
 
     print(f"Monitoring SecBench for {duration} seconds...")
     try:
-        time.sleep(duration)
+        secbench_B_proc.join(duration + 20)
+        secbench_A_proc.join(20)
+        if secbench_B_proc.is_alive() or secbench_A_proc.is_alive():
+            raise RuntimeError("SecBench monitor did not finish within its shutdown allowance")
     finally:
         print("[Cleanup] Cleaning up SecBench test...")
         if secbench_B_proc.is_alive():
@@ -111,25 +139,24 @@ def run_secbench_test(duration=120, interval=1.0, folder_suffix="1s"):
     if not os.path.exists(csv_file):
         return None
 
-    cpu_values = []
-    rss_values = []
-    with open(csv_file, "r") as f:
-        reader = csv.DictReader(f)
-        rows = list(reader)
-        discard_rows = int(15.0 / 1.0)  # SecBench B always runs at 1.0s interval
-        steady_rows = rows[discard_rows:]
-        for row in steady_rows:
-            try:
-                cpu_val = row.get("cpu_percentages")
-                mem_val = row.get("memory_values_rss")
-                if cpu_val and mem_val:
-                    cpu_values.append(float(cpu_val))
-                    rss_values.append(float(mem_val) / (1024 * 1024))
-            except:
-                pass
-    if cpu_values:
-        return {"avg_cpu": sum(cpu_values)/len(cpu_values), "avg_rss": sum(rss_values)/len(rss_values)}
-    return None
+    csv_file_A = os.path.join(cwd_A, "results", "live_metrics.csv")
+    validate_columns(
+        csv_file_A,
+        required=("container_metrics_memory_current",),
+        forbidden=(
+            "container_metrics_memory_vms",
+            "container_metrics_memory_rss",
+            "container_metrics_memory_cache",
+        ),
+    )
+    validation_A = read_metric_means(csv_file_A, source="container")
+    validation_B = read_metric_means(csv_file, source="process")
+    write_validation(cwd_A, validation_A)
+    write_validation(cwd_B, validation_B)
+    return {
+        "avg_cpu": validation_B["avg_cpu"],
+        "avg_rss": validation_B["avg_ram_mb"],
+    }
 
 def run_prometheus_test(duration=120):
     print("\n" + "="*50)
@@ -179,14 +206,15 @@ scrape_configs:
     # 1. Start workload worker containers
     print("[Setup] Starting 4 workload worker containers...")
     volumes_worker = {os.path.join(current_dir, "worker.py"): {'bind': '/worker.py', 'mode': 'ro'}}
+    worker_containers = []
     for name in worker_names:
-        client.containers.run(
-            image="python:3.11-slim",
+        worker_containers.append(client.containers.run(
+            image=WORKER_IMAGE,
             command=["python", "/worker.py", str(duration + 20)],
             volumes=volumes_worker,
             name=name,
             detach=True
-        )
+        ))
 
     # 2. Start cAdvisor container (monitoring the 4 containers)
     print("[Setup] Starting cAdvisor container...")
@@ -198,7 +226,7 @@ scrape_configs:
         '/dev/disk': {'bind': '/dev/disk', 'mode': 'ro'},
     }
     cadvisor_container = client.containers.run(
-        image="gcr.io/cadvisor/cadvisor:v0.47.0",
+        image=CADVISOR_IMAGE,
         volumes=volumes_cadvisor,
         network=network_name,
         name=cadvisor_name,
@@ -215,7 +243,7 @@ scrape_configs:
         '/': {'bind': '/rootfs', 'mode': 'ro'}
     }
     ne_container = client.containers.run(
-        image="prom/node-exporter:latest",
+        image=NODE_EXPORTER_IMAGE,
         command=[
             "--path.procfs=/host/proc",
             "--path.sysfs=/host/sys",
@@ -233,11 +261,28 @@ scrape_configs:
         config_path: {'bind': '/etc/prometheus/prometheus.yml', 'mode': 'ro'}
     }
     prom_container = client.containers.run(
-        image="prom/prometheus:latest",
+        image=PROMETHEUS_IMAGE,
         volumes=volumes_prom,
         network=network_name,
         name=prom_name,
         detach=True
+    )
+
+    replicate = int(os.getenv("SECBENCH_REPLICATE", "0"))
+    write_run_metadata(
+        cwd_B,
+        parent_dir,
+        {
+            "replicate": replicate,
+            "role": "B",
+            "duration_seconds": duration,
+            "warmup_seconds": 15.0,
+            "sampling_interval_seconds": 1.0,
+            "ram_accounting": "cgroup_v2_memory.current",
+            "monitoring_stack": [prom_name, cadvisor_name, ne_name],
+            "worker_containers": 4,
+        },
+        [prom_container, cadvisor_container, ne_container, *worker_containers],
     )
 
     print("Waiting 10 seconds for containers to initialize and scrape...")
@@ -246,13 +291,15 @@ scrape_configs:
     # 5. Start SecBench B (monitoring Prometheus + cAdvisor + node-exporter overhead)
     secbench_B_proc = multiprocessing.Process(
         target=run_secbench_B,
-        args=([], [prom_name, cadvisor_name, ne_name], cwd_B, 1.0)
+        args=([], [prom_name, cadvisor_name, ne_name], cwd_B, 1.0, duration)
     )
     secbench_B_proc.start()
 
     print(f"Monitoring Prometheus stack for {duration} seconds...")
     try:
-        time.sleep(duration)
+        secbench_B_proc.join(duration + 20)
+        if secbench_B_proc.is_alive():
+            raise RuntimeError("Prometheus observer did not finish within its shutdown allowance")
     finally:
         print("[Cleanup] Cleaning up Prometheus test...")
         if secbench_B_proc.is_alive():
@@ -283,24 +330,20 @@ scrape_configs:
     if not os.path.exists(csv_file):
         return None
 
-    cpu_values = []
-    rss_values = []
-    with open(csv_file, "r") as f:
-        reader = csv.DictReader(f)
-        rows = list(reader)
-        steady_rows = rows[15:] # Discard first 15s
-        for row in steady_rows:
-            try:
-                cpu_val = row.get("cpu_percentages")
-                mem_val = row.get("memory_values_rss")
-                if cpu_val and mem_val:
-                    cpu_values.append(float(cpu_val))
-                    rss_values.append(float(mem_val) / (1024 * 1024))
-            except:
-                pass
-    if cpu_values:
-        return {"avg_cpu": sum(cpu_values)/len(cpu_values), "avg_rss": sum(rss_values)/len(rss_values)}
-    return None
+    validate_columns(
+        csv_file,
+        forbidden=(
+            "container_metrics_memory_vms",
+            "container_metrics_memory_rss",
+            "container_metrics_memory_cache",
+        ),
+    )
+    validation = read_metric_means(csv_file, source="container")
+    write_validation(cwd_B, validation)
+    return {
+        "avg_cpu": validation["avg_cpu"],
+        "avg_rss": validation["avg_ram_mb"],
+    }
 
 def main():
     duration = 120

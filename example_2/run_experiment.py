@@ -63,7 +63,7 @@ def main():
     for i, name in enumerate(worker_names, 1):
         try:
             c = client.containers.run(
-                "python:3.9-slim",
+                "python@sha256:2d97f6910b16bd338d3060f261f53f144965f755599aab1acda1e13cf1731b1b",
                 cmd,
                 name=name,
                 nano_cpus=int(0.5 * 1e9),  # Limit to 50% of 1 CPU core

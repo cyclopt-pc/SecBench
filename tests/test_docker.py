@@ -51,6 +51,14 @@ class TestDockerOperations:
         assert run_success is True
         assert dockerfile_path is not None
         assert results_folder_path is not None
+        memory = container_metrics["container_memory_stats"]
+        assert "current" in memory
+        assert "anon" in memory
+        assert "file" in memory
+        assert "usage" not in memory
+        assert "rss" not in memory
+        assert "cache" not in memory
+        assert "total" not in memory
         
         success, stats, meta = bm.load_docker_results(results_folder_path, analysis_id)
         assert success is True
@@ -77,13 +85,29 @@ class TestDockerOperations:
                 results = bm.benchmark_hybrid(pids=[proc.pid], containers=[container])
                 assert results is not None
                 assert len(results["sample_milliseconds"]) > 0
+                assert len(results["container_metrics"]) == len(results["sample_milliseconds"])
+                assert len(results["aggregated_metrics"]) == len(results["sample_milliseconds"])
+                assert "memory_current" in results["container_metrics"][0]
+                assert "memory_total_estimate" in results["aggregated_metrics"][0]
+                assert "container_mem_vms" not in results["container_metrics"][0]
+                for process_memory, container_sample, aggregate_sample in zip(
+                    results["memory_values"],
+                    results["container_metrics"],
+                    results["aggregated_metrics"],
+                ):
+                    assert aggregate_sample["memory_total_estimate"] == (
+                        process_memory["pss"] + container_sample["memory_current"]
+                    )
+                    assert aggregate_sample["memory_swap"] == (
+                        process_memory["swap"] + container_sample["memory_swap"]
+                    )
             finally:
                 proc.kill()
                 proc.wait()
         finally:
             container.remove(force=True)
 
-    def test_hybrid_containers_only(self, docker_test_env, monkeypatch):
+    def test_hybrid_containers_only(self, docker_test_env):
         test_dir = docker_test_env["test_dir"]
         client = docker.from_env()
 
@@ -94,14 +118,59 @@ class TestDockerOperations:
         )
 
         try:
-            bm = SecBench(interval=0.1, save_to_file=False, cwd=str(test_dir))
-            
-            # Interrupt the hybrid monitoring loop immediately with keyboard interrupt
-            def mock_sleep(secs):
-                raise KeyboardInterrupt()
-            monkeypatch.setattr(time, "sleep", mock_sleep)
-            
-            results = bm.benchmark_hybrid(pids=[], containers=[container])
+            bm = SecBench(interval=0.05, save_to_file=False, cwd=str(test_dir))
+            results = bm.benchmark_hybrid(
+                pids=[],
+                containers=[container],
+                duration=0.3,
+            )
             assert results is not None
+            assert len(results["sample_milliseconds"]) > 0
+            assert len(results["container_metrics"]) == len(results["sample_milliseconds"])
+        finally:
+            container.remove(force=True)
+
+    def test_container_tick_matches_live_cgroup_sources(self, docker_test_env):
+        """Compare a real tick with the cgroup-v2 files it claims to expose."""
+        client = docker.from_env()
+        container = client.containers.run(
+            "python:3.9-slim",
+            [
+                "python3",
+                "-c",
+                "import time; allocation=bytearray(32*1024*1024); time.sleep(10)",
+            ],
+            detach=True,
+        )
+
+        try:
+            time.sleep(0.5)
+            bm = SecBench(
+                interval=0.05,
+                save_to_file=False,
+                cwd=str(docker_test_env["test_dir"]),
+            )
+            metrics, state = bm.sample_container_tick(container)
+            cgroup_path = state["cgroup_path"]
+            assert cgroup_path is not None
+
+            def read_int(filename):
+                with open(os.path.join(cgroup_path, filename), encoding="utf-8") as source:
+                    return int(source.read().strip())
+
+            memory_stat = {}
+            with open(os.path.join(cgroup_path, "memory.stat"), encoding="utf-8") as source:
+                for line in source:
+                    key, value = line.split()
+                    memory_stat[key] = int(value)
+
+            # memory.current and memory.stat can move slightly between adjacent
+            # reads, so allow a small scheduling/allocation tolerance.
+            tolerance = 4 * 1024 * 1024
+            assert abs(metrics["memory_current"] - read_int("memory.current")) <= tolerance
+            assert abs(metrics["memory_anon"] - memory_stat["anon"]) <= tolerance
+            assert abs(metrics["memory_file"] - memory_stat["file"]) <= tolerance
+            assert metrics["memory_swap"] == read_int("memory.swap.current")
+            assert metrics["tasks_current"] == read_int("pids.current")
         finally:
             container.remove(force=True)

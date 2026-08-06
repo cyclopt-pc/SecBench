@@ -1,0 +1,10 @@
+{
+    "target_process_pid": 29,
+    "execution_start": 1786038738544,
+    "execution_end": 1786039052231,
+    "exit_status": 0,
+    "std_out": "============================================================\n  ML Training Pipeline Benchmark\n============================================================\n[data_gen] Generating 500,000 samples \u00d7 40 features...\n[data_gen] Raw dataset: (500000, 40)  (160 MB)  [1.5s]\n[data_gen] Engineering polynomial features...\n[data_gen] Enriched shape: (500000, 62)  (248 MB)  [0.6s]\n[models] Training Random Forest (200 trees, n_jobs=-1)...\n[models] Training done in 309.0s\n[models] Accuracy: 0.9149\n\n============================================================\n  Benchmark Summary\n============================================================\n  Random Forest   acc=0.9149   train_time=309.0s\n------------------------------------------------------------\n  Total wall time: 312.3s\n============================================================\n",
+    "err_out": "",
+    "terminated": false,
+    "skip_benchmarking": false
+}

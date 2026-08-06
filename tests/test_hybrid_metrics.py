@@ -1,0 +1,264 @@
+"""Focused tests for cgroup naming and the minimal hybrid result schema."""
+
+from collections import deque
+from io import StringIO
+from types import SimpleNamespace
+
+import pytest
+
+from secbench.secbench import SecBench
+from monitoring_gui.data_manager import categorize_metrics
+
+
+def _secbench(tmp_path):
+    return SecBench(
+        interval=0.01,
+        cwd=str(tmp_path),
+        ishost=False,
+        save_to_file=False,
+    )
+
+
+def _plain_shared_metrics(benchmark):
+    metrics = benchmark._init_metrics()
+    metrics.update({
+        "target_process_pid": -1,
+        "execution_start": -1,
+        "execution_end": -1,
+        "cpu_count": None,
+        "exit_status": None,
+        "std_out": None,
+        "err_out": None,
+        "terminated": False,
+        "skip_benchmarking": False,
+    })
+    return metrics
+
+
+def test_hybrid_fields_are_conditionally_initialized(tmp_path):
+    benchmark = _secbench(tmp_path)
+
+    ordinary = benchmark._init_metrics()
+    hybrid = benchmark._init_metrics(include_container_metrics=True)
+
+    assert "container_metrics" not in ordinary
+    assert "aggregated_metrics" not in ordinary
+    assert hybrid["container_metrics"] == deque()
+    assert hybrid["aggregated_metrics"] == deque()
+
+
+def test_hybrid_aggregate_contains_only_compatible_fields(tmp_path):
+    benchmark = _secbench(tmp_path)
+    aggregate = benchmark._aggregate_hybrid_sample(
+        10.0,
+        {"user": 2.0, "system": 1.0, "iowait": 0.5},
+        {"pss": 100, "swap": 5, "rss": 150, "vms": 900},
+        {"read_bytes": 20, "write_bytes": 30, "read_count": 4, "write_count": 5},
+        3,
+        {
+            "cpu_percent": 15.0,
+            "user_seconds": 3.0,
+            "system_seconds": 2.0,
+            "memory_current": 200,
+            "memory_swap": 7,
+            "io_read_bytes": 40,
+            "io_write_bytes": 50,
+            "tasks_current": 6,
+        },
+    )
+
+    assert aggregate == {
+        "cpu_percent": 25.0,
+        "user_seconds": 5.0,
+        "system_seconds": 3.0,
+        "memory_total_estimate": 300,
+        "memory_swap": 12,
+        "io_read_bytes": 60,
+        "io_write_bytes": 80,
+        "tasks_current": 9,
+    }
+
+
+def test_hybrid_rejects_pid_already_in_selected_container(tmp_path, monkeypatch):
+    benchmark = _secbench(tmp_path)
+    container = SimpleNamespace(id="abcdef123456")
+    monkeypatch.setattr(
+        "builtins.open",
+        lambda *args, **kwargs: StringIO("0::/docker/abcdef123456\n"),
+    )
+
+    with pytest.raises(ValueError, match="double-count"):
+        benchmark._validate_hybrid_sources_do_not_overlap([123], [container])
+
+
+def test_container_tick_uses_cgroup_names_and_direct_swap(tmp_path, monkeypatch):
+    benchmark = _secbench(tmp_path)
+    cgroup_path = "/test/cgroup"
+    files = {
+        f"{cgroup_path}/cpu.stat": "usage_usec 2000000\nuser_usec 1500000\nsystem_usec 500000\n",
+        "/proc/stat": "cpu  100 0 100 800\n",
+        f"{cgroup_path}/memory.current": "500\n",
+        f"{cgroup_path}/memory.stat": (
+            "anon 300\nfile 150\nactive_anon 200\ninactive_anon 100\n"
+            "active_file 90\ninactive_file 60\npgfault 12\npgmajfault 2\n"
+        ),
+        f"{cgroup_path}/memory.swap.current": "25\n",
+        f"{cgroup_path}/io.stat": "8:0 rbytes=1000 wbytes=2000 rios=3 wios=4\n",
+        f"{cgroup_path}/pids.current": "7\n",
+    }
+
+    def fake_open(path, *args, **kwargs):
+        del args, kwargs
+        return StringIO(files[path])
+
+    monkeypatch.setattr("builtins.open", fake_open)
+    container = SimpleNamespace(
+        id="abc",
+        attrs={"HostConfig": {"NanoCpus": 0}},
+    )
+
+    metrics, _ = benchmark.sample_container_tick(
+        container,
+        {"cgroup_path": cgroup_path, "cpu_ns": 1_000_000_000, "sys_ns": 0},
+    )
+
+    assert metrics["memory_current"] == 500
+    assert metrics["memory_anon"] == 300
+    assert metrics["memory_file"] == 150
+    assert metrics["memory_swap"] == 25
+    assert metrics["tasks_current"] == 7
+    assert metrics["io_read_bytes"] == 1000
+    assert metrics["io_write_operations"] == 4
+    assert "memory_vms" not in metrics
+    assert "memory_rss" not in metrics
+    assert "memory_cache" not in metrics
+    assert "num_fds" not in metrics
+    assert "voluntary_ctx" not in metrics
+    assert all(not key.startswith("container_") for key in metrics)
+
+
+def test_secure_collector_uses_same_memory_definitions(tmp_path, monkeypatch):
+    benchmark = _secbench(tmp_path)
+    container_id = "abc"
+    cgroup_path = f"/sys/fs/cgroup/system.slice/docker-{container_id}.scope"
+    files = {
+        f"{cgroup_path}/cpu.stat": "usage_usec 1000\n",
+        "/proc/stat": "cpu  100 0 100 800\n",
+        f"{cgroup_path}/memory.current": "500\n",
+        f"{cgroup_path}/memory.peak": "600\n",
+        f"{cgroup_path}/memory.max": "1000\n",
+        f"{cgroup_path}/memory.stat": "anon 300\nfile 150\n",
+        f"{cgroup_path}/memory.swap.current": "25\n",
+        f"{cgroup_path}/io.stat": "8:0 rbytes=10 wbytes=20 rios=1 wios=2\n",
+        f"{cgroup_path}/pids.current": "4\n",
+        "/proc/123/net/dev": "",
+    }
+
+    def fake_open(path, *args, **kwargs):
+        del args, kwargs
+        return StringIO(files[path])
+
+    monkeypatch.setattr("builtins.open", fake_open)
+    monkeypatch.setattr("secbench.utils.docker_manager.os.path.exists", lambda path: path == cgroup_path)
+    monkeypatch.setattr("secbench.utils.docker_manager.time.sleep", lambda seconds: None)
+
+    class FakeContainer:
+        id = container_id
+        name = "test"
+        attrs = {"State": {"Pid": 123}, "HostConfig": {"NanoCpus": 0}}
+        status = "running"
+        reload_count = 0
+
+        def reload(self):
+            self.reload_count += 1
+            if self.reload_count >= 3:
+                self.status = "exited"
+
+    metrics = benchmark.collect_container_metrics(
+        FakeContainer(),
+        interval=0,
+        save_to_file=False,
+    )
+    memory = metrics["container_memory_stats"]
+
+    assert memory["current"] == [500]
+    assert memory["peak"] == [600]
+    assert memory["limit"] == [1000]
+    assert memory["anon"] == [300]
+    assert memory["file"] == [150]
+    assert memory["swap"] == [25]
+    assert "total" not in memory
+    assert "usage" not in memory
+    assert "rss" not in memory
+    assert "cache" not in memory
+
+
+def test_hybrid_dicts_round_trip_through_live_csv(tmp_path):
+    benchmark = _secbench(tmp_path)
+    metrics = benchmark._init_metrics(include_container_metrics=True)
+    metrics["sample_milliseconds"].append(1234)
+    metrics["container_metrics"].append({
+        "cpu_percent": 10.5,
+        "memory_current": 500,
+        "memory_anon": 300,
+    })
+    metrics["aggregated_metrics"].append({
+        "cpu_percent": 15.5,
+        "memory_total_estimate": 700,
+    })
+
+    benchmark._export_live_csv(metrics)
+    benchmark.shared_process_dict = _plain_shared_metrics(benchmark)
+    benchmark.load_metrics_from_csv()
+    raw = benchmark.get_raw_results()
+
+    assert raw["container_metrics"] == [{
+        "cpu_percent": 10.5,
+        "memory_current": 500,
+        "memory_anon": 300,
+    }]
+    assert raw["aggregated_metrics"] == [{
+        "cpu_percent": 15.5,
+        "memory_total_estimate": 700,
+    }]
+
+
+def test_raw_results_omit_hybrid_fields_when_not_collected(tmp_path):
+    benchmark = _secbench(tmp_path)
+    benchmark.shared_process_dict = _plain_shared_metrics(benchmark)
+
+    raw = benchmark.get_raw_results()
+
+    assert "container_metrics" not in raw
+    assert "aggregated_metrics" not in raw
+
+
+def test_hybrid_statistics_are_added_only_when_samples_exist(tmp_path):
+    benchmark = _secbench(tmp_path)
+    benchmark.shared_process_dict = {
+        "container_metrics": [{"cpu_percent": 10.0, "memory_current": 2 * 1024 * 1024}],
+        "aggregated_metrics": [{
+            "cpu_percent": 15.0,
+            "memory_total_estimate": 3 * 1024 * 1024,
+        }],
+    }
+    statistics = {"timeseries": {}, "numericals": {}}
+
+    benchmark._add_hybrid_statistics(statistics)
+
+    assert statistics["timeseries"]["container_metrics"][0]["memory_current"] == 2 * 1024 * 1024
+    assert statistics["timeseries"]["aggregated_metrics"][0]["memory_total_estimate"] == 3 * 1024 * 1024
+    assert statistics["numericals"]["container_memory_max_current_mb"] == 2.0
+    assert statistics["numericals"]["aggregated_memory_max_total_estimate_mb"] == 3.0
+
+
+def test_gui_discovers_flattened_hybrid_columns():
+    categories = categorize_metrics([
+        "container_metrics_cpu_percent",
+        "container_metrics_memory_current",
+        "aggregated_metrics_memory_total_estimate",
+    ])
+
+    assert "container_metrics_cpu_percent" in categories["System CPU"]
+    assert "container_metrics_memory_current" in categories["System Memory & Swap"]
+    assert "aggregated_metrics_memory_total_estimate" in categories["System Memory & Swap"]

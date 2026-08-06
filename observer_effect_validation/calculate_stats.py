@@ -1,6 +1,7 @@
 import os
-import csv
 import numpy as np
+
+from experiment_utils import read_metric_means
 
 current_dir = os.path.dirname(os.path.abspath(__file__))
 
@@ -10,43 +11,18 @@ experiments = {
     "exp_1s_all": {"label": "SecBench 1.0s All", "base_path": "results_exp_1s_all_B"},
     "exp_0.1s_all": {"label": "SecBench 0.1s All", "base_path": "results_exp_0.1s_all_B"},
     "exp_0.1s_2c": {"label": "SecBench 0.1s 2c", "base_path": "results_exp_0.1s_2c_B"},
-    "prom_only": {"label": "Prometheus Stack (3 Cont.)", "base_path": "results_prom_only_B"},
+    "prom_only": {"label": "Prometheus Stack (3 Cont.)", "base_path": "results_prom_only_B", "source": "container"},
 }
 
-discard_seconds = 15.0
 num_runs = 6
 
-def parse_run(base_path, run_idx):
+def parse_run(base_path, run_idx, source="process"):
     path = f"{base_path}_run{run_idx}"
     csv_file = os.path.join(current_dir, path, "results", "live_metrics.csv")
     if not os.path.exists(csv_file):
-        # Fallback to no-suffix if run_idx == 1 and no suffix exists
-        if run_idx == 1:
-            csv_file = os.path.join(current_dir, base_path, "results", "live_metrics.csv")
-            if not os.path.exists(csv_file):
-                return None
-        else:
-            return None
-            
-    discard_rows = int(discard_seconds / 1.0)
-    cpu_values = []
-    rss_values = []
-    with open(csv_file, "r") as f:
-        reader = csv.DictReader(f)
-        rows = list(reader)
-        steady_rows = rows[discard_rows:]
-        for row in steady_rows:
-            try:
-                cpu_val = row.get("cpu_percentages")
-                mem_val = row.get("memory_values_rss")
-                if cpu_val and mem_val:
-                    cpu_values.append(float(cpu_val))
-                    rss_values.append(float(mem_val) / (1024 * 1024))
-            except Exception:
-                pass
-    if cpu_values:
-        return np.mean(cpu_values), np.mean(rss_values)
-    return None
+        raise FileNotFoundError(f"missing canonical replicate: {csv_file}")
+    result = read_metric_means(csv_file, source=source)
+    return result["avg_cpu"], result["avg_ram_mb"]
 
 def main():
     print("="*90)
@@ -60,16 +36,16 @@ def main():
         run_cpus = []
         run_rams = []
         for r in range(1, num_runs + 1):
-            res = parse_run(base_path, r)
+            res = parse_run(base_path, r, info.get("source", "process"))
             if res:
                 run_cpus.append(res[0])
                 run_rams.append(res[1])
                 
         if run_cpus:
             mean_cpu = np.mean(run_cpus)
-            std_cpu = np.std(run_cpus)
+            std_cpu = np.std(run_cpus, ddof=1)
             mean_ram = np.mean(run_rams)
-            std_ram = np.std(run_rams)
+            std_ram = np.std(run_rams, ddof=1)
             
             print(f"{info['label']:<35} | {mean_cpu:6.2f}% ± {std_cpu:5.2f}% | {mean_ram:6.2f} ± {std_ram:5.2f} MB")
         else:

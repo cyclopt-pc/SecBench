@@ -533,6 +533,8 @@ class SecBench(DockerManager):
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 print(f"PID {pid} is not valid or accessible, skipping")
 
+        valid_pids = self._independent_root_pids(valid_pids)
+
         if not valid_pids:
             print("No valid PIDs to monitor")
             self.shared_process_dict["exit_status"] = -1
@@ -620,23 +622,30 @@ class SecBench(DockerManager):
         print("System monitoring finished")
         return self.get_raw_results()
 
-    def benchmark_hybrid(self, pids=None, containers=None):
+    def benchmark_hybrid(self, pids=None, containers=None, duration=None):
         """
         Benchmark host processes (PIDs) and Docker containers concurrently inside a single sampling loop.
 
-        Container metrics accumulate directly into standard PID accumulators (cpu_percentages, memory_values, io_values).
+        Process and container measurements remain separate. Compatible totals are
+        exposed in the ``aggregated_metrics`` field.
 
         Args:
             pids (list[int], optional): List of host process IDs to monitor.
             containers (list[str|docker.models.containers.Container], optional): Containers to monitor.
+            duration (float, optional): Stop after this many seconds and flush
+                pending output. By default, PID monitoring ends when a root PID
+                exits and container-only monitoring ends on Ctrl+C.
 
         Returns:
-            dict: Raw results containing unified process and container metrics logged per tick.
+            dict: Raw process/system results plus container and compatible aggregate
+                metrics when at least one container is available.
         """
         if pids is None:
             pids = []
         if containers is None:
             containers = []
+        if duration is not None and duration <= 0:
+            raise ValueError("duration must be greater than zero")
 
         self._setup_secbench()
         self._init_shared_dict()
@@ -652,6 +661,10 @@ class SecBench(DockerManager):
                     valid_pids.append(pid)
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 print(f"PID {pid} is not valid or accessible, skipping")
+
+        valid_pids = self._independent_root_pids(valid_pids)
+
+        self._validate_hybrid_sources_do_not_overlap(valid_pids, containers)
 
         print("Starting unified single-loop hardware monitoring")
         hardware_usage_monitor = multiprocessing.Process(
@@ -669,7 +682,7 @@ class SecBench(DockerManager):
         self.shared_process_dict["execution_start"] = execution_start
 
         if valid_pids:
-            self._wait_for_pid_exit(valid_pids)
+            self._wait_for_pid_exit(valid_pids, timeout=duration)
 
             self.shared_process_dict['execution_end'] = current_milli_time()
             self.shared_process_dict['exit_status'] = 0
@@ -678,24 +691,73 @@ class SecBench(DockerManager):
             hardware_usage_monitor.join()
         else:
             try:
-                while True:
-                    time.sleep(self.interval)
+                if duration is None:
+                    while True:
+                        time.sleep(self.interval)
+                else:
+                    deadline = time.monotonic() + duration
+                    while True:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            break
+                        time.sleep(min(self.interval, remaining))
             except KeyboardInterrupt:
                 print("\nMonitoring stopped by user.")
 
             self.shared_process_dict["execution_end"] = current_milli_time()
             self.shared_process_dict["exit_status"] = 0
-            hardware_usage_monitor.terminate()
             hardware_usage_monitor.join()
 
         return self.get_raw_results()
 
-    def _wait_for_pid_exit(self, pids):
+    def _validate_hybrid_sources_do_not_overlap(self, pids, containers):
+        """Reject a host PID that is already accounted by a selected container."""
+        if not pids or not containers:
+            return
+
+        container_ids = []
+        for container in containers:
+            try:
+                container_obj = (
+                    self.docker_client.containers.get(container)
+                    if isinstance(container, str)
+                    else container
+                )
+                container_id = getattr(container_obj, "id", "")
+                if container_id:
+                    container_ids.append(container_id)
+            except Exception:
+                # Accessibility is reported by the collector; it is not overlap.
+                continue
+
+        overlapping_pids = []
+        for pid in pids:
+            try:
+                with open(f"/proc/{pid}/cgroup", encoding="utf-8") as cgroup_file:
+                    membership = cgroup_file.read()
+            except (OSError, PermissionError):
+                continue
+            if any(container_id in membership for container_id in container_ids):
+                overlapping_pids.append(pid)
+
+        if overlapping_pids:
+            raise ValueError(
+                "Hybrid metrics would double-count PID(s) already inside a selected "
+                f"container: {overlapping_pids}"
+            )
+
+    def _wait_for_pid_exit(self, pids, timeout=None):
         """
         Poll a list of PIDs until any one exits.
 
         Args:
             pids (list[int]): PIDs to monitor.
+            timeout (float, optional): Maximum seconds to wait. ``None`` waits
+                until a process exits.
+
+        Returns:
+            bool: ``True`` when a PID exited, or ``False`` when the timeout
+                elapsed first.
         """
         processes = {}
         for pid in pids:
@@ -703,24 +765,55 @@ class SecBench(DockerManager):
                 processes[pid] = psutil.Process(pid)
             except psutil.NoSuchProcess:
                 # PID already gone — treat as normal exit
-                return
+                return True
 
+        deadline = None if timeout is None else time.monotonic() + timeout
         while True:
             for pid, proc in processes.items():
                 try:
                     if not proc.is_running():
                         print(f"PID {pid} has exited")
-                        return
+                        return True
                     if proc.status() == psutil.STATUS_ZOMBIE:
                         print(f"PID {pid} is zombie, treating as exited")
-                        return
+                        return True
                 except psutil.NoSuchProcess:
                     print(f"PID {pid} no longer exists")
-                    return
+                    return True
+
+            if deadline is not None and time.monotonic() >= deadline:
+                return False
 
             time.sleep(self.interval)
 
-    def _init_metrics(self, system_only=False):
+    @staticmethod
+    def _independent_root_pids(pids):
+        """Return unique PIDs that are not descendants of another input PID."""
+        unique_pids = list(dict.fromkeys(pids))
+        selected = set(unique_pids)
+        independent = []
+
+        for pid in unique_pids:
+            try:
+                ancestor_pids = {parent.pid for parent in psutil.Process(pid).parents()}
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                # Validation already established that the PID was accessible.
+                # Keep it if ancestry changes or becomes unavailable meanwhile.
+                independent.append(pid)
+                continue
+
+            selected_ancestors = ancestor_pids & selected
+            if selected_ancestors:
+                print(
+                    f"PID {pid} is a descendant of selected PID "
+                    f"{min(selected_ancestors)}; monitoring it through the root instead"
+                )
+                continue
+            independent.append(pid)
+
+        return independent
+
+    def _init_metrics(self, system_only=False, include_container_metrics=False):
         """Initialize a fresh metrics dict with empty deques."""
         metrics = {
             "sample_milliseconds": deque([]),
@@ -760,7 +853,25 @@ class SecBench(DockerManager):
             })
             if self.gpu_available:
                 metrics["gpu_process"] = deque([])
+        if include_container_metrics:
+            metrics["container_metrics"] = deque([])
+            metrics["aggregated_metrics"] = deque([])
         return metrics
+
+    @staticmethod
+    def _aggregate_hybrid_sample(cpu_percentage, cpu_time_data, memory_data,
+                                 io_data, num_threads_data, container_data):
+        """Combine only process and cgroup fields with compatible definitions."""
+        return {
+            "cpu_percent": cpu_percentage + container_data["cpu_percent"],
+            "user_seconds": cpu_time_data["user"] + container_data["user_seconds"],
+            "system_seconds": cpu_time_data["system"] + container_data["system_seconds"],
+            "memory_total_estimate": memory_data["pss"] + container_data["memory_current"],
+            "memory_swap": memory_data["swap"] + container_data["memory_swap"],
+            "io_read_bytes": io_data["read_bytes"] + container_data["io_read_bytes"],
+            "io_write_bytes": io_data["write_bytes"] + container_data["io_write_bytes"],
+            "tasks_current": num_threads_data + container_data["tasks_current"],
+        }
 
     def collect_hardware_usage(self, system_only=False, target_containers=None):
         ''' Collects the process resource usage of CPU, RAM and I/O counters '''
@@ -827,7 +938,11 @@ class SecBench(DockerManager):
             except pynvml.NVMLError as e:
                 print(f"GPU monitoring disabled: {e}")
 
-        metrics = self._init_metrics(system_only=system_only)
+        include_container_metrics = bool(container_objs)
+        metrics = self._init_metrics(
+            system_only=system_only,
+            include_container_metrics=include_container_metrics,
+        )
 
         monitoring_process_children_set = set()
         monitoring_process_children = []
@@ -998,41 +1113,37 @@ class SecBench(DockerManager):
 
                 timestamp = current_milli_time()
 
-                # Accumulate container resource usage directly into unified metric accumulators
+                container_data = None
+                if include_container_metrics:
+                    container_data = {
+                        "cpu_percent": 0.0,
+                        "user_seconds": 0.0,
+                        "system_seconds": 0.0,
+                        "memory_current": 0,
+                        "memory_anon": 0,
+                        "memory_file": 0,
+                        "memory_swap": 0,
+                        "memory_active_anon": 0,
+                        "memory_inactive_anon": 0,
+                        "memory_active_file": 0,
+                        "memory_inactive_file": 0,
+                        "memory_pgfault": 0,
+                        "memory_pgmajfault": 0,
+                        "io_read_bytes": 0,
+                        "io_write_bytes": 0,
+                        "io_read_operations": 0,
+                        "io_write_operations": 0,
+                        "tasks_current": 0,
+                    }
+
+                # Keep cgroup values separate from the existing process accumulators.
                 for c_obj in container_objs:
-                    c_name = getattr(c_obj, "name", "container").replace("/", "_")
+                    c_name = getattr(c_obj, "id", getattr(c_obj, "name", "container"))
                     c_prev_state = container_states.get(c_name)
                     c_m, new_state = self.sample_container_tick(c_obj, c_prev_state)
                     container_states[c_name] = new_state
-
-                    cpu_percentage += c_m["container_cpu_percent"]
-
-                    cpu_time_data['user'] += c_m["container_user_sec"]
-                    cpu_time_data['system'] += c_m["container_sys_sec"]
-
-                    memory_data['rss'] += c_m["container_mem_rss"]
-                    memory_data['vms'] += c_m["container_mem_vms"]
-                    memory_data['shared'] += c_m["container_mem_cache"]
-                    memory_data['swap'] += c_m["container_mem_swap"]
-                    memory_data['active_anon'] += c_m["container_mem_active_anon"]
-                    memory_data['inactive_anon'] += c_m["container_mem_inactive_anon"]
-                    memory_data['active_file'] += c_m["container_mem_active_file"]
-                    memory_data['inactive_file'] += c_m["container_mem_inactive_file"]
-                    memory_data['pgfault'] += c_m["container_mem_pgfault"]
-                    memory_data['pgmajfault'] += c_m["container_mem_pgmajfault"]
-
-                    io_data['read_bytes'] += c_m["container_io_read_bytes"]
-                    io_data['write_bytes'] += c_m["container_io_write_bytes"]
-                    io_data['read_count'] += c_m["container_io_read_ops"]
-                    io_data['write_count'] += c_m["container_io_write_ops"]
-                    io_data['read_chars'] += c_m["container_io_read_bytes"]
-                    io_data['write_chars'] += c_m["container_io_write_bytes"]
-
-                    num_threads_data += c_m["container_num_threads"]
-                    num_fds_data += c_m["container_num_fds"]
-                    ctx_switches_data['voluntary'] += c_m["container_voluntary_ctx"]
-                    ctx_switches_data['involuntary'] += c_m["container_involuntary_ctx"]
-
+                    for key, value in c_m.items():
+                        container_data[key] += value
 
                 metrics["sample_milliseconds"].append(timestamp)
                 if not system_only:
@@ -1056,6 +1167,19 @@ class SecBench(DockerManager):
                         metrics["create_time"].append(create_time_data)
                         metrics["terminal"].append(terminal_data)
                         metrics["username"].append(username_data)
+
+                if include_container_metrics:
+                    metrics["container_metrics"].append(container_data)
+                    metrics["aggregated_metrics"].append(
+                        self._aggregate_hybrid_sample(
+                            cpu_percentage,
+                            cpu_time_data,
+                            memory_data,
+                            io_data,
+                            num_threads_data,
+                            container_data,
+                        )
+                    )
 
                 # System-wide metrics (skipped when running Docker container execution)
                 if not self.is_docker_exec:
@@ -1253,7 +1377,10 @@ class SecBench(DockerManager):
                     self._export_live_csv(metrics)
                 if self.streaming_mode:
                     connection, channel = self._send_metrics_to_AMQP(connection, channel, metrics, amqp_buffer)
-                metrics = self._init_metrics(system_only=system_only)
+                metrics = self._init_metrics(
+                    system_only=system_only,
+                    include_container_metrics=include_container_metrics,
+                )
                 last_data_exportation = time.time()
 
         if not (self.save_to_file or self.streaming_mode):
@@ -1539,6 +1666,7 @@ class SecBench(DockerManager):
         statistics['numericals']['disk_read_mb'] = io_values_temp['read_bytes']
         statistics['numericals']['disk_write_mb'] = io_values_temp['write_bytes']
 
+        self._add_hybrid_statistics(statistics)
         return statistics
 
     def get_statistics_basic(self, with_raw = False) -> dict:
@@ -1614,7 +1742,32 @@ class SecBench(DockerManager):
             statistics['numericals']['disk_read_mb'] = io_values_temp['read_bytes']
             statistics['numericals']['disk_write_mb'] = io_values_temp['write_bytes']
 
+        self._add_hybrid_statistics(statistics)
         return statistics
+
+    def _add_hybrid_statistics(self, statistics):
+        """Add hybrid-only series and summaries without changing other modes."""
+        container_samples = list(self.shared_process_dict.get("container_metrics", []))
+        aggregate_samples = list(self.shared_process_dict.get("aggregated_metrics", []))
+
+        if container_samples:
+            statistics["timeseries"]["container_metrics"] = container_samples
+            statistics["numericals"]["container_cpu_avg"] = float(np.mean([
+                sample["cpu_percent"] for sample in container_samples
+            ]))
+            statistics["numericals"]["container_memory_max_current_mb"] = float(np.max([
+                sample["memory_current"] / (1024 * 1024) for sample in container_samples
+            ]))
+
+        if aggregate_samples:
+            statistics["timeseries"]["aggregated_metrics"] = aggregate_samples
+            statistics["numericals"]["aggregated_cpu_avg"] = float(np.mean([
+                sample["cpu_percent"] for sample in aggregate_samples
+            ]))
+            statistics["numericals"]["aggregated_memory_max_total_estimate_mb"] = float(np.max([
+                sample["memory_total_estimate"] / (1024 * 1024)
+                for sample in aggregate_samples
+            ]))
 
     def _target_process_exited(self):
         return self.shared_process_dict['exit_status'] is not None
@@ -1703,6 +1856,10 @@ class SecBench(DockerManager):
         results["create_time"] = list(results.get("create_time", []))
         results["terminal"] = list(results.get("terminal", []))
         results["username"] = list(results.get("username", []))
+        if "container_metrics" in results:
+            results["container_metrics"] = list(results["container_metrics"])
+        if "aggregated_metrics" in results:
+            results["aggregated_metrics"] = list(results["aggregated_metrics"])
 
         # System-wide metrics
         results["sys_cpu_times"] = list(results.get("sys_cpu_times", []))
@@ -1839,6 +1996,23 @@ class SecBench(DockerManager):
                 continue
             local_metrics[key] = []
 
+        fieldnames = reader.fieldnames or []
+        for key in ("container_metrics", "aggregated_metrics"):
+            if any(col.startswith(f"{key}_") for col in fieldnames):
+                local_metrics[key] = []
+
+        def parse_dict_columns(row, prefix):
+            parsed = {}
+            for col, raw_value in row.items():
+                if not col.startswith(prefix) or not raw_value:
+                    continue
+                sub_key = col[len(prefix):]
+                try:
+                    parsed[sub_key] = int(raw_value) if '.' not in raw_value else float(raw_value)
+                except ValueError:
+                    parsed[sub_key] = raw_value
+            return parsed
+
         for row in rows:
             # 1. sample_milliseconds
             if 'sample_milliseconds' in row and row['sample_milliseconds']:
@@ -1849,52 +2023,30 @@ class SecBench(DockerManager):
                 local_metrics['cpu_percentages'].append(float(row['cpu_percentages']))
 
             # 3. memory_values
-            mem_data = {}
-            for col in row:
-                if col.startswith('memory_values_') and row[col]:
-                    sub_key = col.replace('memory_values_', '')
-                    try:
-                        mem_data[sub_key] = int(row[col]) if '.' not in row[col] else float(row[col])
-                    except ValueError:
-                        mem_data[sub_key] = row[col]
+            mem_data = parse_dict_columns(row, 'memory_values_')
             if mem_data and 'memory_values' in local_metrics:
                 local_metrics['memory_values'].append(mem_data)
 
             # 4. io_values
-            io_data = {}
-            for col in row:
-                if col.startswith('io_values_') and row[col]:
-                    sub_key = col.replace('io_values_', '')
-                    try:
-                        io_data[sub_key] = int(row[col]) if '.' not in row[col] else float(row[col])
-                    except ValueError:
-                        io_data[sub_key] = row[col]
+            io_data = parse_dict_columns(row, 'io_values_')
             if io_data and 'io_values' in local_metrics:
                 local_metrics['io_values'].append(io_data)
 
             # 5. cpu_times
-            cpu_times = {}
-            for col in row:
-                if col.startswith('cpu_times_') and row[col]:
-                    sub_key = col.replace('cpu_times_', '')
-                    try:
-                        cpu_times[sub_key] = int(row[col]) if '.' not in row[col] else float(row[col])
-                    except ValueError:
-                        cpu_times[sub_key] = row[col]
+            cpu_times = parse_dict_columns(row, 'cpu_times_')
             if cpu_times and 'cpu_times' in local_metrics:
                 local_metrics['cpu_times'].append(cpu_times)
 
             # 6. ctx_switches
-            ctx = {}
-            for col in row:
-                if col.startswith('ctx_switches_') and row[col]:
-                    sub_key = col.replace('ctx_switches_', '')
-                    try:
-                        ctx[sub_key] = int(row[col]) if '.' not in row[col] else float(row[col])
-                    except ValueError:
-                        ctx[sub_key] = row[col]
+            ctx = parse_dict_columns(row, 'ctx_switches_')
             if ctx and 'ctx_switches' in local_metrics:
                 local_metrics['ctx_switches'].append(ctx)
+
+            for key in ("container_metrics", "aggregated_metrics"):
+                if key in local_metrics:
+                    data = parse_dict_columns(row, f"{key}_")
+                    if data:
+                        local_metrics[key].append(data)
 
             # 7. Single values
             for col in ['num_threads', 'num_fds', 'nice', 'ionice', 'status', 'gids', 'uids', 'ppid', 'name', 'cpu_num', 'create_time', 'terminal', 'username']:

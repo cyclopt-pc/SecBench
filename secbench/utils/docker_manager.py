@@ -20,7 +20,7 @@ Core Capabilities:
 
 Metrics Collected:
     - CPU: Usage percentages, time breakdowns, core allocation
-    - Memory: RSS, cache, swap usage, page faults, memory limits
+    - Memory: Total cgroup usage, anonymous/file memory, swap, page faults, memory limits
     - I/O: Block device read/write operations and byte transfers
     - Network: Packet transmission, bandwidth usage, error rates
     - Container: Exit codes, OOM conditions, execution metadata
@@ -52,11 +52,11 @@ def save_csv(metrics, path, append=False, start_idx=0):
     headers = [
         "timestamp_s", "sample_ms",
         "container_cpu_usage_ns", "container_system_cpu_usage_ns", "container_online_cpus", "container_cpu_percent",
-        "container_mem_usage", "container_mem_max_usage", "container_mem_limit", "container_mem_percent",
-        "container_mem_cache", "container_mem_rss", "container_mem_swap",
-        "container_mem_active_anon", "container_mem_inactive_anon",
-        "container_mem_active_file", "container_mem_inactive_file",
-        "container_mem_pgfault", "container_mem_pgmajfault",
+        "container_memory_current", "container_memory_peak", "container_memory_limit", "container_memory_percent",
+        "container_memory_file", "container_memory_anon", "container_memory_swap",
+        "container_memory_active_anon", "container_memory_inactive_anon",
+        "container_memory_active_file", "container_memory_inactive_file",
+        "container_memory_pgfault", "container_memory_pgmajfault",
         "container_net_rx_bytes", "container_net_tx_bytes",
         "container_net_rx_packets", "container_net_tx_packets",
         "container_net_rx_dropped", "container_net_tx_dropped",
@@ -118,9 +118,9 @@ def save_csv(metrics, path, append=False, start_idx=0):
                 sample_ms_list[i] if i < len(sample_ms_list) else 0,
                 cpu.get("cpu_usage", [0] * n)[i], cpu.get("system_cpu_usage", [0] * n)[i],
                 cpu.get("online_cpus", [0] * n)[i], round(cpu.get("cpu_percent", [0] * n)[i], 4),
-                mem.get("usage", [0] * n)[i], mem.get("max_usage", [0] * n)[i],
+                mem.get("current", [0] * n)[i], mem.get("peak", [0] * n)[i],
                 mem.get("limit", [0] * n)[i], round(mem.get("memory_percent", [0] * n)[i], 4),
-                mem.get("cache", [0] * n)[i], mem.get("rss", [0] * n)[i], mem.get("swap", [0] * n)[i],
+                mem.get("file", [0] * n)[i], mem.get("anon", [0] * n)[i], mem.get("swap", [0] * n)[i],
                 mem.get("active_anon", [0] * n)[i], mem.get("inactive_anon", [0] * n)[i],
                 mem.get("active_file", [0] * n)[i], mem.get("inactive_file", [0] * n)[i],
                 mem.get("pgfault", [0] * n)[i], mem.get("pgmajfault", [0] * n)[i],
@@ -283,8 +283,8 @@ class DockerManager:
                 "online_cpus": [], "cpu_percent": [],
             },
             "container_memory_stats": {
-                "usage": [], "max_usage": [], "limit": [], "memory_percent": [],
-                "cache": [], "rss": [], "swap": [],
+                "current": [], "peak": [], "limit": [], "memory_percent": [],
+                "file": [], "anon": [], "swap": [],
                 "active_anon": [], "inactive_anon": [],
                 "active_file": [], "inactive_file": [],
                 "pgfault": [], "pgmajfault": [],
@@ -373,19 +373,19 @@ class DockerManager:
 
         def read_memory_stats():
             result = {
-                "usage": 0, "max_usage": 0, "limit": 0,
-                "cache": 0, "rss": 0, "swap": 0,
+                "current": 0, "peak": 0, "limit": 0,
+                "file": 0, "anon": 0, "swap": 0,
                 "active_anon": 0, "inactive_anon": 0,
                 "active_file": 0, "inactive_file": 0,
                 "pgfault": 0, "pgmajfault": 0,
             }
             if not cgroup_path:
                 return result
-            result["usage"] = _read_int(f"{cgroup_path}/memory.current")
-            result["max_usage"] = _read_int(f"{cgroup_path}/memory.peak")
+            result["current"] = _read_int(f"{cgroup_path}/memory.current")
+            result["peak"] = _read_int(f"{cgroup_path}/memory.peak")
             result["limit"] = _read_int(f"{cgroup_path}/memory.max")
             stat_map = {
-                "file": "cache", "anon": "rss",
+                "file": "file", "anon": "anon",
                 "active_anon": "active_anon", "inactive_anon": "inactive_anon",
                 "active_file": "active_file", "inactive_file": "inactive_file",
                 "pgfault": "pgfault", "pgmajfault": "pgmajfault",
@@ -398,7 +398,7 @@ class DockerManager:
                             result[stat_map[parts[0]]] = int(parts[1])
             except Exception:
                 pass
-            result["swap"] = max(0, _read_int(f"{cgroup_path}/memory.swap.current") - result["usage"])
+            result["swap"] = _read_int(f"{cgroup_path}/memory.swap.current")
             return result
 
         def read_blkio_stats():
@@ -414,10 +414,14 @@ class DockerManager:
                         major = parts[0].split(":")[0]
                         r = w = rop = wop = 0
                         for token in parts[1:]:
-                            if token.startswith("rbytes="): r = int(token[7:])
-                            elif token.startswith("wbytes="): w = int(token[7:])
-                            elif token.startswith("rios="): rop = int(token[5:])
-                            elif token.startswith("wios="): wop = int(token[5:])
+                            if token.startswith("rbytes="):
+                                r = int(token[7:])
+                            elif token.startswith("wbytes="):
+                                w = int(token[7:])
+                            elif token.startswith("rios="):
+                                rop = int(token[5:])
+                            elif token.startswith("wios="):
+                                wop = int(token[5:])
                         rb[major] = r
                         wb[major] = w
                         ro[major] = rop
@@ -495,7 +499,7 @@ class DockerManager:
                 first = False
 
                 mem = read_memory_stats()
-                mem_pct = (mem["usage"] / mem["limit"] * 100.0) if mem["limit"] > 0 else 0.0
+                mem_pct = (mem["current"] / mem["limit"] * 100.0) if mem["limit"] > 0 else 0.0
 
                 blk_rb, blk_wb, blk_ro, blk_wo = read_blkio_stats()
                 net = read_net_stats()
@@ -509,12 +513,12 @@ class DockerManager:
                 metrics["container_cpu_stats"]["online_cpus"].append(ONLINE_CPUS)
                 metrics["container_cpu_stats"]["cpu_percent"].append(cpu_percent)
 
-                metrics["container_memory_stats"]["usage"].append(mem["usage"])
-                metrics["container_memory_stats"]["max_usage"].append(mem["max_usage"])
+                metrics["container_memory_stats"]["current"].append(mem["current"])
+                metrics["container_memory_stats"]["peak"].append(mem["peak"])
                 metrics["container_memory_stats"]["limit"].append(mem["limit"])
                 metrics["container_memory_stats"]["memory_percent"].append(mem_pct)
-                metrics["container_memory_stats"]["cache"].append(mem["cache"])
-                metrics["container_memory_stats"]["rss"].append(mem["rss"])
+                metrics["container_memory_stats"]["file"].append(mem["file"])
+                metrics["container_memory_stats"]["anon"].append(mem["anon"])
                 metrics["container_memory_stats"]["swap"].append(mem["swap"])
                 metrics["container_memory_stats"]["active_anon"].append(mem["active_anon"])
                 metrics["container_memory_stats"]["inactive_anon"].append(mem["inactive_anon"])
@@ -581,15 +585,17 @@ class DockerManager:
 
     def sample_container_tick(self, container, prev_state=None):
         """
-        Perform a single 100ms sample tick of cgroups v2 & /proc metrics for a container.
-        Returns a dictionary of exact-match metric fields and the new state dict.
+        Perform one cgroup-v2 sample tick for a container.
+
+        Returned names describe the cgroup values directly. The caller stores them
+        under the ``container_metrics`` result field, so an additional
+        ``container_`` prefix is unnecessary here.
         """
         if prev_state is None:
             prev_state = {}
 
         container_id = getattr(container, "id", str(container))
         cgroup_path = prev_state.get("cgroup_path")
-        pid = prev_state.get("pid")
 
         if not cgroup_path:
             possible_paths = [
@@ -598,16 +604,6 @@ class DockerManager:
                 f"/sys/fs/cgroup/system.slice/docker.service/docker-{container_id}.scope",
             ]
             cgroup_path = next((p for p in possible_paths if os.path.exists(p)), None)
-
-        if pid is None:
-            try:
-                if hasattr(container, "reload"):
-                    container.reload()
-                    pid = container.attrs.get("State", {}).get("Pid", 0)
-                else:
-                    pid = 0
-            except Exception:
-                pid = 0
 
         # 1. Read CPU usage_usec, user_usec, system_usec
         cpu_ns = 0
@@ -654,9 +650,9 @@ class DockerManager:
             cpu_percent = 0.0
 
         # 2. Read Memory
-        mem_rss = 0
-        mem_vms = 0
-        mem_cache = 0
+        memory_anon = 0
+        memory_current = 0
+        memory_file = 0
         mem_swap = 0
         mem_active_anon = 0
         mem_inactive_anon = 0
@@ -668,7 +664,7 @@ class DockerManager:
         if cgroup_path:
             try:
                 with open(f"{cgroup_path}/memory.current") as f:
-                    mem_vms = int(f.read().strip())
+                    memory_current = int(f.read().strip())
             except Exception:
                 pass
             try:
@@ -677,14 +673,22 @@ class DockerManager:
                         parts = line.split()
                         if len(parts) == 2:
                             k, v = parts[0], int(parts[1])
-                            if k == "anon": mem_rss = v
-                            elif k == "file": mem_cache = v
-                            elif k == "active_anon": mem_active_anon = v
-                            elif k == "inactive_anon": mem_inactive_anon = v
-                            elif k == "active_file": mem_active_file = v
-                            elif k == "inactive_file": mem_inactive_file = v
-                            elif k == "pgfault": mem_pgfault = v
-                            elif k == "pgmajfault": mem_pgmajfault = v
+                            if k == "anon":
+                                memory_anon = v
+                            elif k == "file":
+                                memory_file = v
+                            elif k == "active_anon":
+                                mem_active_anon = v
+                            elif k == "inactive_anon":
+                                mem_inactive_anon = v
+                            elif k == "active_file":
+                                mem_active_file = v
+                            elif k == "inactive_file":
+                                mem_inactive_file = v
+                            elif k == "pgfault":
+                                mem_pgfault = v
+                            elif k == "pgmajfault":
+                                mem_pgmajfault = v
             except Exception:
                 pass
             try:
@@ -704,71 +708,52 @@ class DockerManager:
                     for line in f:
                         parts = line.split()
                         for token in parts[1:]:
-                            if token.startswith("rbytes="): tot_read += int(token[7:])
-                            elif token.startswith("wbytes="): tot_write += int(token[7:])
-                            elif token.startswith("rios="): tot_read_ops += int(token[5:])
-                            elif token.startswith("wios="): tot_write_ops += int(token[5:])
+                            if token.startswith("rbytes="):
+                                tot_read += int(token[7:])
+                            elif token.startswith("wbytes="):
+                                tot_write += int(token[7:])
+                            elif token.startswith("rios="):
+                                tot_read_ops += int(token[5:])
+                            elif token.startswith("wios="):
+                                tot_write_ops += int(token[5:])
             except Exception:
                 pass
 
-        # 4. Read PIDs / Threads count
-        num_threads = 0
+        # 4. Read the number of tasks in the cgroup
+        tasks_current = 0
         if cgroup_path:
             try:
                 with open(f"{cgroup_path}/pids.current") as f:
-                    num_threads = int(f.read().strip())
-            except Exception:
-                pass
-
-        # 5. Read FDs count & Context Switches from /proc/{pid}/
-        num_fds = 0
-        voluntary_ctx = 0
-        involuntary_ctx = 0
-        if pid and pid > 0:
-            try:
-                num_fds = len(os.listdir(f"/proc/{pid}/fd"))
-            except Exception:
-                pass
-            try:
-                with open(f"/proc/{pid}/status") as f:
-                    for line in f:
-                        if line.startswith("voluntary_ctxt_switches:"):
-                            voluntary_ctx = int(line.split(":")[1].strip())
-                        elif line.startswith("nonvoluntary_ctxt_switches:"):
-                            involuntary_ctx = int(line.split(":")[1].strip())
+                    tasks_current = int(f.read().strip())
             except Exception:
                 pass
 
         new_state = {
             "cgroup_path": cgroup_path,
-            "pid": pid,
             "cpu_ns": cpu_ns,
             "sys_ns": sys_ns,
             "online_cpus": ONLINE_CPUS
         }
 
         tick_metrics = {
-            "container_cpu_percent": cpu_percent,
-            "container_user_sec": user_sec,
-            "container_sys_sec": sys_sec,
-            "container_mem_rss": mem_rss,
-            "container_mem_vms": mem_vms,
-            "container_mem_cache": mem_cache,
-            "container_mem_swap": mem_swap,
-            "container_mem_active_anon": mem_active_anon,
-            "container_mem_inactive_anon": mem_inactive_anon,
-            "container_mem_active_file": mem_active_file,
-            "container_mem_inactive_file": mem_inactive_file,
-            "container_mem_pgfault": mem_pgfault,
-            "container_mem_pgmajfault": mem_pgmajfault,
-            "container_io_read_bytes": tot_read,
-            "container_io_write_bytes": tot_write,
-            "container_io_read_ops": tot_read_ops,
-            "container_io_write_ops": tot_write_ops,
-            "container_num_threads": num_threads,
-            "container_num_fds": num_fds,
-            "container_voluntary_ctx": voluntary_ctx,
-            "container_involuntary_ctx": involuntary_ctx,
+            "cpu_percent": cpu_percent,
+            "user_seconds": user_sec,
+            "system_seconds": sys_sec,
+            "memory_current": memory_current,
+            "memory_anon": memory_anon,
+            "memory_file": memory_file,
+            "memory_swap": mem_swap,
+            "memory_active_anon": mem_active_anon,
+            "memory_inactive_anon": mem_inactive_anon,
+            "memory_active_file": mem_active_file,
+            "memory_inactive_file": mem_inactive_file,
+            "memory_pgfault": mem_pgfault,
+            "memory_pgmajfault": mem_pgmajfault,
+            "io_read_bytes": tot_read,
+            "io_write_bytes": tot_write,
+            "io_read_operations": tot_read_ops,
+            "io_write_operations": tot_write_ops,
+            "tasks_current": tasks_current,
         }
 
         return tick_metrics, new_state
