@@ -51,7 +51,8 @@ def save_csv(metrics, path, append=False, start_idx=0):
 
     headers = [
         "timestamp_s", "sample_ms",
-        "container_cpu_usage_ns", "container_system_cpu_usage_ns", "container_online_cpus", "container_cpu_percent",
+        "container_cpu_usage_ns", "container_cpu_user_seconds", "container_cpu_system_seconds",
+        "container_system_cpu_usage_ns", "container_online_cpus", "container_cpu_percent",
         "container_memory_current", "container_memory_peak", "container_memory_limit", "container_memory_percent",
         "container_memory_file", "container_memory_anon", "container_memory_swap",
         "container_memory_active_anon", "container_memory_inactive_anon",
@@ -116,7 +117,9 @@ def save_csv(metrics, path, append=False, start_idx=0):
             writer.writerow([
                 round(metrics["timestamps_s"][i], 4),
                 sample_ms_list[i] if i < len(sample_ms_list) else 0,
-                cpu.get("cpu_usage", [0] * n)[i], cpu.get("system_cpu_usage", [0] * n)[i],
+                cpu.get("cpu_usage", [0] * n)[i],
+                cpu.get("user_seconds", [0] * n)[i], cpu.get("system_seconds", [0] * n)[i],
+                cpu.get("system_cpu_usage", [0] * n)[i],
                 cpu.get("online_cpus", [0] * n)[i], round(cpu.get("cpu_percent", [0] * n)[i], 4),
                 mem.get("current", [0] * n)[i], mem.get("peak", [0] * n)[i],
                 mem.get("limit", [0] * n)[i], round(mem.get("memory_percent", [0] * n)[i], 4),
@@ -279,7 +282,8 @@ class DockerManager:
             "timestamps_s": [],
             "sample_milliseconds": [],
             "container_cpu_stats": {
-                "cpu_usage": [], "system_cpu_usage": [],
+                "cpu_usage": [], "user_seconds": [], "system_seconds": [],
+                "system_cpu_usage": [],
                 "online_cpus": [], "cpu_percent": [],
             },
             "container_memory_stats": {
@@ -350,18 +354,29 @@ class DockerManager:
             except Exception:
                 return 0
 
-        def read_cpu_usage_ns():
+        def read_cpu_stats():
+            result = {
+                "cpu_usage_ns": 0,
+                "user_seconds": 0.0,
+                "system_seconds": 0.0,
+            }
             if not cgroup_path:
-                return 0
+                return result
             try:
                 with open(f"{cgroup_path}/cpu.stat") as f:
                     for line in f:
                         parts = line.split()
+                        if len(parts) != 2:
+                            continue
                         if parts[0] == "usage_usec":
-                            return int(parts[1]) * 1000
+                            result["cpu_usage_ns"] = int(parts[1]) * 1000
+                        elif parts[0] == "user_usec":
+                            result["user_seconds"] = int(parts[1]) / 1_000_000.0
+                        elif parts[0] == "system_usec":
+                            result["system_seconds"] = int(parts[1]) / 1_000_000.0
             except Exception:
                 pass
-            return 0
+            return result
 
         def read_system_cpu_ns():
             try:
@@ -486,7 +501,8 @@ class DockerManager:
                 timestamp_s = loop_start - start_time
                 sample_ms = int(loop_start * 1000)
 
-                curr_cpu_ns = read_cpu_usage_ns()
+                cpu_stats = read_cpu_stats()
+                curr_cpu_ns = cpu_stats["cpu_usage_ns"]
                 curr_sys_ns = read_system_cpu_ns()
                 cpu_percent = 0.0
                 if not first:
@@ -509,6 +525,8 @@ class DockerManager:
                 metrics["sample_milliseconds"].append(sample_ms)
 
                 metrics["container_cpu_stats"]["cpu_usage"].append(curr_cpu_ns)
+                metrics["container_cpu_stats"]["user_seconds"].append(cpu_stats["user_seconds"])
+                metrics["container_cpu_stats"]["system_seconds"].append(cpu_stats["system_seconds"])
                 metrics["container_cpu_stats"]["system_cpu_usage"].append(curr_sys_ns)
                 metrics["container_cpu_stats"]["online_cpus"].append(ONLINE_CPUS)
                 metrics["container_cpu_stats"]["cpu_percent"].append(cpu_percent)
@@ -569,8 +587,19 @@ class DockerManager:
 
         metrics["metadata"]["end_time"] = int(time.time() * 1000)
 
-        if streaming_mode and amqp_buffer and hasattr(self, "_send_metrics_to_AMQP"):
-            connection, channel = self._send_metrics_to_AMQP(connection, channel, {}, amqp_buffer)
+        if streaming_mode and hasattr(self, "_send_metrics_to_AMQP"):
+            # Publish the final sub-interval samples as well as any previously
+            # buffered chunks. Otherwise the local CSV contains more samples
+            # than the AMQP/GUI stream whenever the container exits between
+            # periodic export boundaries.
+            pending_metrics = metrics if metrics.get("timestamps_s") else {}
+            if pending_metrics or amqp_buffer:
+                connection, channel = self._send_metrics_to_AMQP(
+                    connection,
+                    channel,
+                    pending_metrics,
+                    amqp_buffer,
+                )
         if connection is not None:
             try:
                 connection.close()

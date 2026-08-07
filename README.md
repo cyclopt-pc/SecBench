@@ -191,10 +191,12 @@ sample_milliseconds,cpu_percentages,memory_values_rss,memory_values_pss,containe
 1722880000200,2.6,105906176,95420416,210763776,158334976,306184192
 ```
 
-The hybrid container memory names follow cgroup v2 directly:
+The hybrid and secure-container names follow cgroup v2 directly:
 
 | Result field | Source and meaning |
 |---|---|
+| `container_metrics_user_seconds` / `container_cpu_user_seconds` | `cpu.stat[user_usec]`, cumulative container user CPU time in seconds |
+| `container_metrics_system_seconds` / `container_cpu_system_seconds` | `cpu.stat[system_usec]`, cumulative container system CPU time in seconds |
 | `container_metrics_memory_current` | `memory.current`, memory currently charged to the selected cgroups |
 | `container_metrics_memory_anon` | `memory.stat[anon]`, anonymous memory |
 | `container_metrics_memory_file` | `memory.stat[file]`, filesystem-backed/file-cache memory |
@@ -202,7 +204,10 @@ The hybrid container memory names follow cgroup v2 directly:
 
 Cgroup v2 does not expose container virtual-memory size, so there is no
 container VMS field. Secure Docker/gVisor execution uses the same definitions
-under its standalone `container_memory_stats` result section.
+under its standalone `container_cpu_stats` and `container_memory_stats`
+sections. In the AMQP/GUI CSV, the secure CPU-time fields flatten to
+`container_cpu_stats_user_seconds` and
+`container_cpu_stats_system_seconds`.
 
 ### JSON Summary Result (`result-<analysis_id>.json`)
 ```json

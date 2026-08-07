@@ -1,12 +1,14 @@
 """Focused tests for cgroup naming and the minimal hybrid result schema."""
 
 from collections import deque
+import csv
 from io import StringIO
 from types import SimpleNamespace
 
 import pytest
 
 from secbench.secbench import SecBench
+from secbench.utils.docker_manager import save_csv
 from monitoring_gui.data_manager import categorize_metrics
 
 
@@ -139,10 +141,24 @@ def test_container_tick_uses_cgroup_names_and_direct_swap(tmp_path, monkeypatch)
 
 def test_secure_collector_uses_same_memory_definitions(tmp_path, monkeypatch):
     benchmark = _secbench(tmp_path)
+    benchmark.streaming_mode = True
+    streamed_chunks = []
+    monkeypatch.setattr(benchmark, "_connect_to_AMQP", lambda: (object(), object()))
+
+    def capture_stream(connection, channel, metrics, amqp_buffer):
+        del amqp_buffer
+        streamed_chunks.append(metrics)
+        return connection, channel
+
+    monkeypatch.setattr(benchmark, "_send_metrics_to_AMQP", capture_stream)
     container_id = "abc"
     cgroup_path = f"/sys/fs/cgroup/system.slice/docker-{container_id}.scope"
     files = {
-        f"{cgroup_path}/cpu.stat": "usage_usec 1000\n",
+        f"{cgroup_path}/cpu.stat": (
+            "usage_usec 1000\n"
+            "user_usec 600\n"
+            "system_usec 400\n"
+        ),
         "/proc/stat": "cpu  100 0 100 800\n",
         f"{cgroup_path}/memory.current": "500\n",
         f"{cgroup_path}/memory.peak": "600\n",
@@ -179,8 +195,12 @@ def test_secure_collector_uses_same_memory_definitions(tmp_path, monkeypatch):
         interval=0,
         save_to_file=False,
     )
+    cpu = metrics["container_cpu_stats"]
     memory = metrics["container_memory_stats"]
 
+    assert cpu["cpu_usage"] == [1_000_000]
+    assert cpu["user_seconds"] == [0.0006]
+    assert cpu["system_seconds"] == [0.0004]
     assert memory["current"] == [500]
     assert memory["peak"] == [600]
     assert memory["limit"] == [1000]
@@ -191,6 +211,39 @@ def test_secure_collector_uses_same_memory_definitions(tmp_path, monkeypatch):
     assert "usage" not in memory
     assert "rss" not in memory
     assert "cache" not in memory
+    assert len(streamed_chunks) == 1
+    assert streamed_chunks[0]["container_cpu_stats"]["user_seconds"] == [0.0006]
+    assert streamed_chunks[0]["container_cpu_stats"]["system_seconds"] == [0.0004]
+
+
+def test_secure_csv_exports_cpu_user_and_system_seconds(tmp_path):
+    csv_path = tmp_path / "container_metrics.csv"
+    metrics = {
+        "timestamps_s": [0.1],
+        "sample_milliseconds": [100],
+        "container_cpu_stats": {
+            "cpu_usage": [1_000_000],
+            "user_seconds": [0.0006],
+            "system_seconds": [0.0004],
+            "system_cpu_usage": [2_000_000],
+            "online_cpus": [2],
+            "cpu_percent": [10.0],
+        },
+        "container_memory_stats": {},
+        "container_io_stats": {
+            "read_bytes": {}, "write_bytes": {},
+            "read_ops": {}, "write_ops": {},
+        },
+        "container_network_stats": {},
+        "container_pids_stats": {"current": [1]},
+    }
+
+    save_csv(metrics, str(csv_path))
+
+    with csv_path.open(newline="", encoding="utf-8") as csv_file:
+        row = next(csv.DictReader(csv_file))
+    assert float(row["container_cpu_user_seconds"]) == 0.0006
+    assert float(row["container_cpu_system_seconds"]) == 0.0004
 
 
 def test_hybrid_dicts_round_trip_through_live_csv(tmp_path):
@@ -259,6 +312,6 @@ def test_gui_discovers_flattened_hybrid_columns():
         "aggregated_metrics_memory_total_estimate",
     ])
 
-    assert "container_metrics_cpu_percent" in categories["System CPU"]
+    assert "container_metrics_cpu_percent" in categories["CPU Metrics"]
     assert "container_metrics_memory_current" in categories["System Memory & Swap"]
     assert "aggregated_metrics_memory_total_estimate" in categories["System Memory & Swap"]

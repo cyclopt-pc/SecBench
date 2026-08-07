@@ -51,6 +51,11 @@ class TestDockerOperations:
         assert run_success is True
         assert dockerfile_path is not None
         assert results_folder_path is not None
+        cpu = container_metrics["container_cpu_stats"]
+        assert "user_seconds" in cpu
+        assert "system_seconds" in cpu
+        assert len(cpu["user_seconds"]) > 0
+        assert len(cpu["system_seconds"]) > 0
         memory = container_metrics["container_memory_stats"]
         assert "current" in memory
         assert "anon" in memory
