@@ -144,7 +144,7 @@ def inspect_csv_columns(csv_paths: Union[str, List[str]]) -> Dict[str, Any]:
 def categorize_metrics(metric_cols: List[str]) -> Dict[str, List[str]]:
     """Group metric column names into intuitive UI categories."""
     cats = {
-        "System CPU": [],
+        "CPU Metrics": [],
         "System Memory & Swap": [],
         "Disk & Storage I/O": [],
         "Network I/O": [],
@@ -156,8 +156,14 @@ def categorize_metrics(metric_cols: List[str]) -> Dict[str, List[str]]:
         lcol = col.lower()
         if "gpu" in lcol:
             cats["GPU Metrics"].append(col)
-        elif "cpu" in lcol:
-            cats["System CPU"].append(col)
+        elif (
+            "cpu" in lcol
+            or "user_seconds" in lcol
+            or "system_seconds" in lcol
+        ):
+            # Cgroup and aggregate CPU time fields use *_seconds rather than
+            # including the word "cpu" in their flattened column name.
+            cats["CPU Metrics"].append(col)
         elif "memory" in lcol or "swap" in lcol or "ram" in lcol:
             cats["System Memory & Swap"].append(col)
         elif "disk" in lcol or "io_counters" in lcol or "read_" in lcol or "write_" in lcol:

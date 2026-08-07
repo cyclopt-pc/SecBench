@@ -334,7 +334,7 @@ def handle_csv_presets(btn_all, btn_none, btn_cpu, btn_mem, btn_gpu, btn_io, val
             elif action_type == "btn-csv-deselect-all":
                 new_vals = []
             elif action_type == "btn-csv-preset-cpu":
-                if cat_name == "System CPU":
+                if cat_name == "CPU Metrics":
                     if all_set.issubset(current_set):
                         new_vals = list(current_set - all_set)
                     else:
