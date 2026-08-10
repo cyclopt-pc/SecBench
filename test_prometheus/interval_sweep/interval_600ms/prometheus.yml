@@ -1,0 +1,13 @@
+global:
+  scrape_interval: 600ms
+  scrape_timeout: 600ms
+  evaluation_interval: 600ms
+
+scrape_configs:
+  - job_name: cadvisor
+    static_configs:
+      - targets: [prometheus_01s_cadvisor:8080]
+
+  - job_name: node-exporter
+    static_configs:
+      - targets: [prometheus_01s_node_exporter:9100]

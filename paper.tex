@@ -148,9 +148,9 @@ C8 & Support email for questions & eleftherk@ece.auth.gr\\
 
 \item Motivation and significance\\
 
-Software quality, particularly performance efficiency, is a growing concern for modern enterprises and is often intrinsically tied to system security. While numerous performance testing tools currently exist, researchers and practitioners still encounter several significant challenges in the field. First, standard time-series monitoring tools (such as Prometheus and Datadog) typically poll system metrics at low-frequency intervals (less than 1 Hz). This coarse sampling rate often misses transient micro-bursts and short-lived execution spikes. Conversely, attempting high-frequency pull-based scraping can introduce severe CPU and memory probe overhead, which distorts the system's baseline performance and compromises benchmark accuracy (known as the observer effect).
+Software quality, particularly performance efficiency, is a growing concern for modern enterprises and is often intrinsically tied to system security. While numerous performance testing tools currently exist, researchers and practitioners still encounter several significant challenges in the field. First, some standard time-series monitoring tools do not support sub-second sampling, and coarse intervals can miss transient micro-bursts and short-lived execution spikes. Other, like Prometheus, accepts sub-second scrape intervals \cite{prometheus_configuration}, although the interval between fresh measurements remains exporter-dependent. Conversely, high-frequency collection can introduce CPU and memory overhead that distorts the system's baseline performance and compromises benchmark accuracy, a phenomenon known as the observer effect.
 
-Another critical challenge in performance evaluation is the benchmarking of untrusted code. Executing user-submitted scripts on shared clusters introduces severe security risks, including kernel privilege escalation and host compromise. Standard Docker (\texttt{runc}) containers \cite{merkel2014docker} share the host kernel, lacking the robust isolation required to safely execute untrusted code. Hardened sandboxes like Google gVisor (\texttt{runsc}) \cite{gvisor2020google} solve this security gap, but running standard monitoring agents inside these sandboxes introduces severe performance penalties due to gVisor's system call interception architecture. Furthermore, existing container monitors are typically passive, fixed-rate tools designed for long-running services; they do not manage container execution lifecycles, nor do they support sub-second telemetry for short-lived benchmark runs.
+Another critical challenge in performance evaluation is the benchmarking of untrusted code. Executing user-submitted scripts on shared clusters introduces severe security risks, including kernel privilege escalation and host compromise. Standard Docker (\texttt{runc}) containers \cite{merkel2014docker} share the host kernel, lacking the robust isolation required to safely execute untrusted code. Hardened sandboxes like Google gVisor (\texttt{runsc}) \cite{gvisor2020google} solve this security gap, but running standard monitoring agents inside these sandboxes introduces severe performance penalties due to gVisor's system call interception architecture. Furthermore, existing container monitors are typically passive tools designed for long-running services and do not manage the execution lifecycle of short-lived sandboxed benchmark workloads.
 
 Additionally, many established pull-based monitoring solutions require exposing inbound network ports. Opening these listening ports in distributed systems or secure testing environments introduces unnecessary security vulnerabilities and complicates network configuration. Finally, the deployment of commercial monitoring tools often involves complex setups that demand highly specialized domain knowledge.
 
@@ -160,9 +160,9 @@ Users can seamlessly configure \textit{SecBench} via a Python API by selecting t
 
 \subsection*{Related Work}
 
-The landscape of software performance evaluation comprises several established methodologies, spanning from general infrastructure observability to specialized benchmarking. However, none currently unify safe sandboxed execution with sub-second, workload-driven telemetry.
+The landscape of software performance evaluation comprises several established methodologies, spanning from general infrastructure observability to specialized benchmarking. Among the tools examined here, \textit{SecBench} is the only framework that combines managed sandboxed execution with workload-scoped, sub-second telemetry.
 
-For continuous infrastructure observability, generalized monitoring stacks are widely deployed. A standard open-source stack typically combines Prometheus \cite{prometheus2020monitoring} for time-series data storage and Grafana for visualization. Because Prometheus cannot collect data natively, this stack relies entirely on specialized exporters to function, such as \texttt{node\_exporter} \cite{nodeexporter2023prometheus} for host telemetry and cAdvisor \cite{cadvisor2023google} for container metrics. Other solutions include Netdata \cite{netdata2023monitoring}, which provides an integrated monitoring engine and local dashboard without requiring external visualizers, and commercial platforms that utilize proprietary daemons like the Datadog Agent \cite{datadog2023agent} to collect and push telemetry. Designed for long-running services, these infrastructure monitors are decoupled from the application lifecycle. Consequently, they cannot automatically orchestrate sandboxed workloads, enforce execution timeouts, or aggregate recursive process-tree metrics for short-lived benchmark runs. Furthermore, their architectures impose minimum sampling limits (typically bounded at $\ge 1$\,s even at their most aggressive configurations), obscuring sub-second transient spikes.
+For continuous infrastructure observability, generalized monitoring stacks are widely deployed. A standard open-source stack typically combines Prometheus \cite{prometheus2020monitoring} for time-series data storage and Grafana for visualization. Prometheus scrapes metrics exposed by specialized exporters, such as \texttt{node\_exporter} \cite{nodeexporter2023prometheus} for host telemetry and cAdvisor \cite{cadvisor2023google} for container metrics. Other solutions include Netdata \cite{netdata2023monitoring}, which provides an integrated monitoring engine and local dashboard without requiring external visualizers, and commercial platforms that utilize proprietary daemons like the Datadog Agent \cite{datadog2023agent} to collect and push telemetry. Designed for long-running services, these infrastructure monitors are decoupled from the application lifecycle. Consequently, they do not automatically orchestrate the evaluated sandboxed workload, enforce its execution timeout, and aggregate its recursive process tree as one benchmark operation. Furthermore, their effective telemetry resolution is component-dependent. Prometheus accepts sub-second scrape durations \cite{prometheus_configuration}, while exporters may collect or cache source measurements on independent schedules. In particular, cAdvisor gathers per-container statistics through a separately configurable housekeeping cycle \cite{cadvisor_runtime_options}. A short Prometheus scrape interval therefore does not by itself establish that every stored container value represents a fresh measurement.
 
 Distinct from general metric monitors, the system tracing and monitoring platform Sysdig \cite{sysdig2023agent} operates at the kernel level to capture system call events in addition to standard infrastructure metrics. Because its tracing mechanism is event-driven rather than interval-based, it can capture highly granular system activities. Although Sysdig provides continuous observability and security alerting, it does not orchestrate workload execution or manage container sandbox lifecycles.
 
@@ -170,7 +170,7 @@ Conversely, active benchmarking drivers such as Hyperfine \cite{hyperfine2018pet
 
 Hardware monitoring is another key differentiator. Among the discussed solutions, native GPU telemetry is not universally supported: while Netdata automatically detects GPUs and Datadog provides built-in integration (though requiring manual configuration), Prometheus depends on deploying external exporters (such as NVIDIA's DCGM Exporter), and Sysdig requires specialized plugins. Active drivers like Hyperfine do not collect hardware metrics at all. In contrast, \textit{SecBench} natively integrates PyNVML for seamless, auto-detected GPU telemetry out-of-the-box.
 
-Table~\ref{table:comparison} systematically compares \textit{SecBench} against these established tools across key operational vectors, highlighting their primary roles, minimum sampling capabilities, and native GPU support.
+Table~\ref{table:comparison} compares \textit{SecBench} with these tools across explicitly separated operational capabilities, including sampling behavior, container telemetry, recursive PID-tree aggregation, GPU telemetry source, and managed sandbox execution.
 
 \begin{table*}[htbp]
 \centering
@@ -179,14 +179,14 @@ Table~\ref{table:comparison} systematically compares \textit{SecBench} against t
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{l l l l l l l l}
 \toprule
-\textbf{Tool} & \textbf{Role} & \textbf{Network Mode} & \textbf{Sampling (Min Limit)} & \textbf{Container monitoring} & \textbf{Process Tree} & \textbf{GPU Support} & \textbf{Execution Runtimes} \\
+\textbf{Tool} & \textbf{Role} & \textbf{Network mode} & \textbf{Sampling interval / mechanism} & \textbf{Container telemetry} & \textbf{Recursive PID tree} & \textbf{GPU telemetry source} & \textbf{Launches sandboxed workload} \\
 \midrule
-Prometheus Stack (w/ Exporters) \cite{prometheus2020monitoring, cadvisor2023google, nodeexporter2023prometheus} & Infrastructure Monitor & Inbound HTTP Pull & $\ge$ 1s & Docker / gVisor & No & Requires Exporter & None \\
-Sysdig Agent \cite{sysdig2023agent} & System Tracing & Inbound Agent / SaaS & Event-driven (No limit) & Docker / gVisor & No & Requires Plugin & None \\
-Datadog Agent \cite{datadog2023agent} & Infrastructure Monitor & Outbound SaaS Agent & $\ge$ 1s & Docker / gVisor & No & Built-in (Requires Config) & None \\
-Netdata \cite{netdata2023monitoring} & Infrastructure Monitor & Inbound HTTP Pull & $\ge$ 1s & Docker / gVisor & No & Built-in (Auto-detect) & None \\
-Hyperfine \cite{hyperfine2018peter} & CLI Benchmark Driver & None (Local) & Post-Run (Summary) & None & No & No & Local Host \\
-\textbf{SecBench} & \textbf{Benchmarking \& Infrastructure Monitor} & \textbf{Outbound AMQP Push} & \textbf{0.1s (Sub-second)} & \textbf{Docker/gVisor} & \textbf{Yes (Recursive)} & \textbf{Built-in (Auto-detect)} & \textbf{Host, Docker, gVisor} \\
+Prometheus Stack (w/ Exporters) \cite{prometheus2020monitoring, prometheus_configuration, cadvisor2023google, nodeexporter2023prometheus} & Infrastructure monitor & Inbound HTTP pull & Sub-second scrape scheduling; fresh interval exporter-dependent & cAdvisor exporter & No & External exporter & No \\
+Sysdig Agent \cite{sysdig2023agent} & System tracing & Agent / SaaS & Event-driven & Runtime visibility & No & Plugin / integration & No \\
+Datadog Agent \cite{datadog2023agent, datadog_collection_interval} & Infrastructure monitor & Outbound SaaS agent & Check / integration-dependent & Agent integration & No & Agent integration & No \\
+Netdata \cite{netdata2023monitoring, netdata_update_every} & Infrastructure monitor & Local dashboard / outbound cloud & 1\,s minimum chart resolution & Built-in collectors & No & Built-in collectors & No \\
+Hyperfine \cite{hyperfine2018peter} & CLI benchmark driver & None (local) & Post-run summary & No & No & No & No (local command only) \\
+\textbf{SecBench} & \textbf{Benchmarking \& infrastructure monitor} & \textbf{Outbound AMQP push} & \textbf{Direct collection at 0.1\,s} & \textbf{Host cgroup\,v2} & \textbf{Yes} & \textbf{Built-in PyNVML} & \textbf{Docker / gVisor} \\
 \bottomrule
 \end{tabular}%
 }
@@ -430,13 +430,13 @@ bm.benchmark_hybrid(
     \item Observer Effect Validation\\
     \label{subsec:ex_observer_effect}
     
-    The observer-effect experiment uses \textit{SecBench} itself as the common external measurement instrument for the overhead of both telemetry configurations. When evaluating \textit{SecBench}, two independent instances are used. SecBench A is the system under test: it monitors the selected workload using the evaluated mode at either a 1.0\,s or 0.1\,s sampling interval, as specified by the configuration. SecBench B is the observer: in every configuration, it samples the process tree of SecBench A at a fixed 1.0\,s interval and records the CPU and memory consumed by A. Only the root PID of SecBench A is passed to B, which discovers A's descendants recursively. When evaluating the Prometheus configuration, the Prometheus Server, cAdvisor, and node-exporter containers collectively replace SecBench A as the system under test; SecBench B then monitors the three containers through their cgroups, again at a fixed 1.0\,s interval. Consequently, all overhead values in Table~\ref{tab:observer_validation} are produced by SecBench B. Process RSS is used when B observes the SecBench A process tree, whereas cgroup \texttt{memory.current} is used when B observes the Prometheus containers. These accounting domains are reported explicitly and are not relabelled as one another. Six independent 120\,s runs are performed for each configuration. The first 15\,s of each run are excluded using sample timestamps, after which run-level means are combined across the six replicates.
+    The observer-effect experiment uses \textit{SecBench} as the common external instrument for both telemetry configurations. In the SecBench configurations, instance A monitors the workload at either 1.0\,s or 0.1\,s, while instance B monitors A's complete process tree at 1.0\,s and records its CPU and memory consumption. In the Prometheus configurations, the same four worker containers are monitored by Prometheus Server, cAdvisor, and node-exporter, while B measures the three-container monitoring stack through its cgroups. Thus, all overhead values in Table~\ref{tab:observer_validation} are produced by the same observer, and both container-only systems evaluate the same workload. Each configuration uses six independent 120\,s runs, with the first 15\,s excluded before the run-level means are combined. SecBench RAM is process-tree RSS, whereas Prometheus RAM is cgroup \texttt{memory.current}; therefore, RAM is not compared across the two engines.
 
-    Table~\ref{tab:observer_validation} reports the complete revised rerun without mixing historical observations. Across the six replicates, container-only \textit{SecBench} required $1.25\pm0.07$\% CPU at 1.0\,s and $10.43\pm0.91$\% at 0.1\,s. Monitoring the four containers together with the 11-process host tree required $3.07\pm0.21$\% and $23.25\pm1.19$\% CPU at the same respective intervals. Thus, reducing the interval from 1.0\,s to 0.1\,s increased CPU overhead by factors of 8.34 and 7.57 for the container-only and hybrid workloads, while SecBench process-tree RSS remained close to 227--229\,MB in those four configurations. At 1.0\,s, the Prometheus stack required $30.98\pm1.17$\% CPU, 24.78 times the container-only SecBench overhead and 10.09 times the hybrid SecBench overhead. Its cgroup memory was $153.92\pm45.12$\,MB; this value is not interpreted as a direct memory advantage because cgroup \texttt{memory.current} and summed process RSS use different accounting domains.
+    At 1.0\,s, container-only SecBench required $1.25\pm0.07$\% observer CPU and hybrid SecBench required $3.07\pm0.21$\%, compared with $30.98\pm1.17$\% for the Prometheus stack. At the shorter evaluated intervals, container-only and hybrid SecBench required $10.43\pm0.91$\% and $23.25\pm1.19$\% at 0.1\,s, whereas Prometheus required $108.23\pm1.75$\% at 0.3\,s. Even while additionally monitoring an 11-process host tree, hybrid SecBench consumed substantially less CPU than Prometheus.
 
     \begin{table}[!h]
         \centering
-        \caption{Mean overhead across six 120\,s runs after a timestamp-based 15\,s warm-up exclusion. All configurations collect global host system metrics. SecBench RAM is process-tree RSS; Prometheus RAM is cgroup \texttt{memory.current}. The Prometheus Stack comprises Prometheus Server, cAdvisor, and node-exporter containers.}
+        \caption{Mean overhead across six 120\,s runs after a 15\,s warm-up exclusion. All configurations collect global host system metrics. SecBench RAM is process-tree RSS; Prometheus RAM is cgroup \texttt{memory.current}, so RAM is not compared across engines. The Prometheus Stack comprises Prometheus Server, cAdvisor, and node-exporter containers. CPU may exceed 100\% when more than one logical core is used.}
         \label{tab:observer_validation}
         \resizebox{\textwidth}{!}{%
         \begin{tabular}{lclcc}
@@ -450,10 +450,35 @@ bm.benchmark_hybrid(
             \textit{SecBench} & 0.1\,s & 2 Containers & 10.06\% & 236.73\,MB \\
             \midrule
             Prometheus Stack (3 Cont.) & 1.0\,s & 4 Containers & 30.98\% & 153.92\,MB \\
+            Prometheus Stack (3 Cont.) & 0.3\,s & 4 Containers & 108.23\% & 304.15\,MB \\
             \bottomrule
         \end{tabular}%
         }
     \end{table}
+
+    Requested and achieved sampling intervals are evaluated separately. SecBench's effective sampling interval is calculated from consecutive \texttt{sample\_milliseconds} values. For Prometheus, scrape-control series establish request completion, while source timestamps identify fresh cAdvisor measurements. The Prometheus scrape interval, timeout, and cAdvisor housekeeping interval use the same tested value, with dynamic housekeeping disabled. The 300\,ms configuration was repeated six times; its reported fresh gap is the mean and sample standard deviation of the six run-level medians, and its maximum is the largest gap across those runs. The other sub-second Prometheus intervals are exploratory single runs.
+
+    Across the six runs, SecBench's 0.1\,s interval produced a mean completed-row spacing of 111.7\,ms for four-container monitoring (111\,ms median; 121\,ms p95) and 130.3\,ms for monitoring four containers plus the 11-process host tree (128\,ms median; 142\,ms p95). The difference from 0.1\,s represents the total work performed by the collection loop.
+
+    \begin{table}[!h]
+        \centering
+        \caption{Four-container Prometheus sampling-interval validation. The same interval was applied to scraping, timeout, and cAdvisor housekeeping. The 300\,ms row summarizes six runs; the other rows are exploratory single runs.}
+        \label{tab:prometheus_interval_validation}
+        \resizebox{\textwidth}{!}{%
+        \begin{tabular}{lcccc}
+            \toprule
+            \textbf{Interval} & \textbf{cAdvisor success} & \textbf{Every scrape complete} & \textbf{Median fresh gap} & \textbf{Maximum fresh gap} \\
+            \midrule
+            100\,ms & 0.42\% & No & Mostly unavailable & Mostly unavailable \\
+            200\,ms & 99.83\% & No & 303\,ms & 600\,ms \\
+            300\,ms & 100.00\% & Yes & $451.1\pm1.5$\,ms & 867\,ms \\
+            500\,ms & 100.00\% & Yes & 737\,ms & 1.003\,s \\
+            \bottomrule
+        \end{tabular}%
+        }
+    \end{table}
+
+    At 100\,ms, only 0.42\% of cAdvisor scrapes completed. The 300\,ms setting was the first tested configuration to complete every scrape, and it did so across all six runs; however, its mean run-level median gap between fresh container measurements was $451.1\pm1.5$\,ms. For the same four-container workload, SecBench used 90.4\% less observer CPU and provided approximately 4.0 times higher effective sampling frequency. These repeated experiments demonstrate SecBench's substantially greater monitoring efficiency than the Prometheus stack under the evaluated conditions.
 \end{enumerate}
 \vspace{\baselineskip}
 
@@ -494,9 +519,11 @@ The impact of \textit{SecBench} is multifaceted, addressing critical gaps in sec
 
 This paper presented \textit{SecBench}, an open-source framework that unifies high-frequency, multi-level resource monitoring, secure sandboxed execution, and real-time visual telemetry into a single cohesive tool. The framework offers five distinct benchmarking modes---command execution, multi-language script orchestration, PID attachment, system-wide monitoring, and hybrid PID-plus-container profiling---enabling researchers and practitioners to address a broad spectrum of performance evaluation scenarios through a minimal Python API.
 
-    \textit{SecBench} distinguishes itself from traditional profiling tools through several core architectural advantages. Primarily, it operates at a sub-second sampling rate with recursive child-process tree aggregation, extending seamlessly into containerized environments. Notably, for container monitoring, the framework extracts telemetry directly from the host's \texttt{sysfs cgroup} interface. This approach eliminates reliance on the Docker engine and effectively bypasses the system call interception overhead inherent in hardened sandboxes like gVisor. Furthermore, \textit{SecBench} employs an outbound-only AMQP push architecture, eliminating the need for inbound port exposure or complex host network configuration. Finally, the integrated web dashboard provides researchers accessibly, real-time visualization of the resulting metrics.
+    \textit{SecBench} distinguishes itself from traditional profiling tools through several core architectural advantages. Primarily, it operates at a sub-second sampling rate with recursive child-process tree aggregation, extending seamlessly into containerized environments. Notably, for container monitoring, the framework extracts telemetry directly from the host's \texttt{sysfs cgroup} interface. This approach eliminates reliance on the Docker engine and effectively bypasses the system call interception overhead inherent in hardened sandboxes like gVisor. Furthermore, \textit{SecBench} employs an outbound-only AMQP push architecture, eliminating the need for inbound port exposure or complex host network configuration. Finally, the integrated web dashboard provides researchers accessible, real-time visualization of the resulting metrics.
 
-    The practical utility of the framework has been extensively validated through its production deployment within the RAISE infrastructure, its application in dynamic malware behavioral profiling, and its use in stress-testing the ECO-READY infrastructure. These deployments confirm that \textit{SecBench} successfully fulfills its operational objectives while maintaining a lightweight footprint that does not distort baseline system performance.
+    On the evaluated host and four-container workload, SecBench's 0.1\,s configuration achieved 111.7\,ms mean row spacing while consuming $10.43\pm0.91$\% observer CPU. The replicated 0.3\,s Prometheus configuration consumed $108.23\pm1.75$\% CPU, with a mean run-level median fresh-measurement gap of $451.1\pm1.5$\,ms. SecBench therefore used 90.4\% less observer CPU while providing approximately 4.0 times higher effective sampling frequency. Even the hybrid SecBench configuration, which additionally monitored an 11-process host tree, achieved 130.3\,ms mean row spacing at $23.25\pm1.19$\% CPU, using 78.5\% less observer CPU than the Prometheus stack. Across the repeated experiments, these results demonstrate SecBench's superior resource efficiency and temporal resolution under the evaluated conditions.
+
+    The practical utility of the framework has been demonstrated through its use within the RAISE infrastructure, its application in dynamic malware behavioral profiling, and its use in stress-testing the ECO-READY infrastructure. These applications establish its operational relevance alongside the monitoring efficiency demonstrated by the observer-effect experiments.
 
     For future work, we plan to extend \textit{SecBench} beyond its current Linux-focused implementation by supporting additional operating systems through their corresponding process and resource-monitoring interfaces. We also plan to capture lower-level kernel events by leveraging eBPF technology and to integrate dedicated time-series database support for the persistence and querying of large, multi-experiment datasets. Ultimately, we envision incorporating the framework into automated machine learning or AI-agent pipelines, utilizing its high-resolution telemetry for the autonomous identification and remediation of malware anomalies and performance bottlenecks.
 
@@ -541,6 +568,9 @@ ECO-READY Project Consortium, ECO-READY: Ecological Resilience and Sustainable F
 \bibitem{prometheus2020monitoring}
 Cloud Native Computing Foundation, Prometheus: An open-source monitoring system and time series database, 2020. \url{https://prometheus.io/}
 
+\bibitem{prometheus_configuration}
+Prometheus Authors, Prometheus configuration reference. \url{https://prometheus.io/docs/prometheus/latest/configuration/configuration/}
+
 \bibitem{plotly2015dash}
 Plotly Technologies Inc., Dash: A Python framework for building analytical web applications, 2015. \url{https://plot.ly/dash}
 
@@ -556,14 +586,23 @@ P. Kehl, Hyperfine: A command-line benchmarking tool, 2018. \url{https://github.
 \bibitem{cadvisor2023google}
 Google LLC, cAdvisor: Container Advisor, 2023. \url{https://github.com/google/cadvisor}
 
+\bibitem{cadvisor_runtime_options}
+Google LLC, cAdvisor v0.47.0 runtime options. \url{https://github.com/google/cadvisor/blob/v0.47.0/docs/runtime_options.md}
+
 \bibitem{sysdig2023agent}
 Sysdig Inc., Sysdig: Linux System Exploration and Syscall Troubleshooting Agent, 2023. \url{https://github.com/draios/sysdig}
 
 \bibitem{datadog2023agent}
 Datadog Inc., Datadog Agent, 2023. \url{https://github.com/DataDog/datadog-agent}
 
+\bibitem{datadog_collection_interval}
+Datadog, Writing a custom Agent check: updating the collection interval. \url{https://docs.datadoghq.com/extend/custom_checks/write_agent_check/}
+
 \bibitem{netdata2023monitoring}
 Netdata Inc., Netdata: Real-time performance monitoring, 2023. \url{https://github.com/netdata/netdata}
+
+\bibitem{netdata_update_every}
+Netdata Inc., External plugins: update frequency and \texttt{NETDATA\_UPDATE\_EVERY}. \url{https://learn.netdata.cloud/docs/developer-and-contributor-corner/external-plugins}
 
 \bibitem{nodeexporter2023prometheus}
 Prometheus Authors, Prometheus Node Exporter, 2023. \url{https://github.com/prometheus/node_exporter}

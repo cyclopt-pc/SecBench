@@ -32,7 +32,11 @@ class TestDockerOperations:
         bm = SecBench(
             interval=0.1,
             cwd=str(test_dir),
-            root_folder_path=str(workspace_root)
+            root_folder_path=str(workspace_root),
+            # Keep this functional test within common CI runner limits. The
+            # production defaults intentionally remain 4 CPUs and 8 GB.
+            cpu_limit=1,
+            mem_limit="1g"
         )
         
         # Copy the test workloads relative to test_dir

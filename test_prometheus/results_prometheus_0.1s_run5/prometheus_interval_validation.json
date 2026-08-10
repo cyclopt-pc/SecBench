@@ -1,0 +1,1785 @@
+{
+  "configured_interval_seconds": 0.1,
+  "container_cpu_source_cadence": [
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "container_label_io_prometheus_image_variant": "busybox",
+        "container_label_maintainer": "The Prometheus Authors <prometheus-developers@googlegroups.com>",
+        "container_label_org_opencontainers_image_authors": "The Prometheus Authors",
+        "container_label_org_opencontainers_image_description": "Prometheus exporter for hardware and OS metrics exposed by *NIX kernels",
+        "container_label_org_opencontainers_image_documentation": "https://github.com/prometheus/node_exporter",
+        "container_label_org_opencontainers_image_licenses": "Apache License 2.0",
+        "container_label_org_opencontainers_image_source": "https://github.com/prometheus/node_exporter",
+        "container_label_org_opencontainers_image_title": "node_exporter",
+        "container_label_org_opencontainers_image_url": "https://github.com/prometheus/node_exporter",
+        "container_label_org_opencontainers_image_vendor": "Prometheus",
+        "container_label_secbench_experiment": "secbench.prometheus_0.1s_observer",
+        "cpu": "total",
+        "id": "/system.slice/docker-55288145295f7193e4b1707249779aad7ba8454ee11c4b05c93bb3be5f5b11fb.scope",
+        "image": "prom/node-exporter@sha256:1b4e4438faca4dd7e001dd445d161a4a2091b0fededa84093b3a8dfeae1f1be0",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor",
+        "name": "prometheus_01s_node_exporter"
+      },
+      "source_gap_seconds_max": 21.70899987220764,
+      "source_gap_seconds_median": 0.5975000858306885,
+      "source_gap_seconds_min": 0.10100007057189941,
+      "unique_source_samples": 97
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "container_label_io_prometheus_image_variant": "busybox",
+        "container_label_maintainer": "The Prometheus Authors <prometheus-developers@googlegroups.com>",
+        "container_label_org_opencontainers_image_authors": "The Prometheus Authors",
+        "container_label_org_opencontainers_image_description": "The Prometheus monitoring system and time series database",
+        "container_label_org_opencontainers_image_documentation": "https://prometheus.io/docs",
+        "container_label_org_opencontainers_image_licenses": "Apache License 2.0",
+        "container_label_org_opencontainers_image_source": "https://github.com/prometheus/prometheus",
+        "container_label_org_opencontainers_image_title": "Prometheus",
+        "container_label_org_opencontainers_image_url": "https://github.com/prometheus/prometheus",
+        "container_label_org_opencontainers_image_vendor": "Prometheus",
+        "container_label_secbench_experiment": "secbench.prometheus_0.1s_observer",
+        "cpu": "total",
+        "id": "/system.slice/docker-dcc7a828cc578caf8acbf63b19121c3bdd3c55783d0448f389c04b1a75fa9180.scope",
+        "image": "prom/prometheus@sha256:508729e0e2d18e11fd742a5a5ca70e557b940a93948c3c95fd0123a6fd538b69",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor",
+        "name": "prometheus_01s_server"
+      },
+      "source_gap_seconds_max": 21.645000219345093,
+      "source_gap_seconds_median": 0.5994999408721924,
+      "source_gap_seconds_min": 0.10299992561340332,
+      "unique_source_samples": 97
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "container_label_secbench_experiment": "secbench.prometheus_0.1s_observer",
+        "cpu": "total",
+        "id": "/system.slice/docker-25dccd29fed030178ff29bf5660a26c0fbf37418ed1dd1e66a2f00789c0a1a24.scope",
+        "image": "gcr.io/cadvisor/cadvisor@sha256:adc29827d88730174181e9fe221938323baa6ba8c5734c2ec52aa2e86a0c303e",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor",
+        "name": "prometheus_01s_cadvisor"
+      },
+      "source_gap_seconds_max": 21.789000034332275,
+      "source_gap_seconds_median": 0.6050000190734863,
+      "source_gap_seconds_min": 0.10199999809265137,
+      "unique_source_samples": 98
+    },
+    {
+      "evaluation_points": 1183,
+      "metric": {
+        "container_label_secbench_experiment": "secbench.prometheus_0.1s_observer",
+        "cpu": "total",
+        "id": "/system.slice/docker-4fe2c0a17b59256f97a1c9bcc05da47f69021702ac3f2276a964e22741936aa3.scope",
+        "image": "python@sha256:4057d02a202f69bfbfe10f65300519f612eb00fc595b8499f77d3cfe5b1b9fd4",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor",
+        "name": "prometheus_01s_worker_2"
+      },
+      "source_gap_seconds_max": 21.647000074386597,
+      "source_gap_seconds_median": 0.5699999332427979,
+      "source_gap_seconds_min": 0.1100001335144043,
+      "unique_source_samples": 100
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "container_label_secbench_experiment": "secbench.prometheus_0.1s_observer",
+        "cpu": "total",
+        "id": "/system.slice/docker-9873f6caf21bcefb2f7980232375887742653ffa5e037345623d8599748d60ff.scope",
+        "image": "python@sha256:4057d02a202f69bfbfe10f65300519f612eb00fc595b8499f77d3cfe5b1b9fd4",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor",
+        "name": "prometheus_01s_worker_4"
+      },
+      "source_gap_seconds_max": 21.66700005531311,
+      "source_gap_seconds_median": 0.6204999685287476,
+      "source_gap_seconds_min": 0.11100006103515625,
+      "unique_source_samples": 97
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "container_label_secbench_experiment": "secbench.prometheus_0.1s_observer",
+        "cpu": "total",
+        "id": "/system.slice/docker-bfa4216f107a6a6318f70966194af1f8ff22c7ec19d6374d4839d7dc7fb31ac8.scope",
+        "image": "python@sha256:4057d02a202f69bfbfe10f65300519f612eb00fc595b8499f77d3cfe5b1b9fd4",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor",
+        "name": "prometheus_01s_worker_1"
+      },
+      "source_gap_seconds_max": 21.731000185012817,
+      "source_gap_seconds_median": 0.565500020980835,
+      "source_gap_seconds_min": 0.10399985313415527,
+      "unique_source_samples": 101
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "container_label_secbench_experiment": "secbench.prometheus_0.1s_observer",
+        "cpu": "total",
+        "id": "/system.slice/docker-f7bb74d11db2325d61cfab6177e91e255576da5677601fd2cc27ed071216e377.scope",
+        "image": "python@sha256:4057d02a202f69bfbfe10f65300519f612eb00fc595b8499f77d3cfe5b1b9fd4",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor",
+        "name": "prometheus_01s_worker_3"
+      },
+      "source_gap_seconds_max": 21.680999994277954,
+      "source_gap_seconds_median": 0.622999906539917,
+      "source_gap_seconds_min": 0.11500000953674316,
+      "unique_source_samples": 98
+    },
+    {
+      "evaluation_points": 1181,
+      "metric": {
+        "cpu": "total",
+        "id": "/",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.60199999809265,
+      "source_gap_seconds_median": 0.6129999160766602,
+      "source_gap_seconds_min": 0.11999988555908203,
+      "unique_source_samples": 98
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/init.scope",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.727999925613403,
+      "source_gap_seconds_median": 0.6100000143051147,
+      "source_gap_seconds_min": 0.10899996757507324,
+      "unique_source_samples": 97
+    },
+    {
+      "evaluation_points": 1181,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.65499997138977,
+      "source_gap_seconds_median": 0.6100001335144043,
+      "source_gap_seconds_min": 0.10199999809265137,
+      "unique_source_samples": 98
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/ModemManager.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.694000005722046,
+      "source_gap_seconds_median": 0.6170001029968262,
+      "source_gap_seconds_min": 0.10399985313415527,
+      "unique_source_samples": 98
+    },
+    {
+      "evaluation_points": 1183,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/NetworkManager.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.628999948501587,
+      "source_gap_seconds_median": 0.6195000410079956,
+      "source_gap_seconds_min": 0.10899996757507324,
+      "unique_source_samples": 97
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/accounts-daemon.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.60199999809265,
+      "source_gap_seconds_median": 0.556999921798706,
+      "source_gap_seconds_min": 0.10199999809265137,
+      "unique_source_samples": 100
+    },
+    {
+      "evaluation_points": 1183,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/acpid.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.71499991416931,
+      "source_gap_seconds_median": 0.6265000104904175,
+      "source_gap_seconds_min": 0.12400007247924805,
+      "unique_source_samples": 95
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/anydesk.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.680000066757202,
+      "source_gap_seconds_median": 0.5860000848770142,
+      "source_gap_seconds_min": 0.10899996757507324,
+      "unique_source_samples": 99
+    },
+    {
+      "evaluation_points": 1181,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/avahi-daemon.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.73900008201599,
+      "source_gap_seconds_median": 0.6090000867843628,
+      "source_gap_seconds_min": 0.10700011253356934,
+      "unique_source_samples": 97
+    },
+    {
+      "evaluation_points": 1183,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/bluetooth.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.721999883651733,
+      "source_gap_seconds_median": 0.5665000677108765,
+      "source_gap_seconds_min": 0.10399985313415527,
+      "unique_source_samples": 99
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/colord.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.638000011444092,
+      "source_gap_seconds_median": 0.6489999294281006,
+      "source_gap_seconds_min": 0.11300015449523926,
+      "unique_source_samples": 96
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/containerd.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.664000034332275,
+      "source_gap_seconds_median": 0.5880000591278076,
+      "source_gap_seconds_min": 0.10099983215332031,
+      "unique_source_samples": 100
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/cron.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.733999967575073,
+      "source_gap_seconds_median": 0.5830001831054688,
+      "source_gap_seconds_min": 0.10899996757507324,
+      "unique_source_samples": 98
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/cups-browsed.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.728000164031982,
+      "source_gap_seconds_median": 0.5810000896453857,
+      "source_gap_seconds_min": 0.10800004005432129,
+      "unique_source_samples": 98
+    },
+    {
+      "evaluation_points": 1183,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/cups.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.67799997329712,
+      "source_gap_seconds_median": 0.6530001163482666,
+      "source_gap_seconds_min": 0.10199999809265137,
+      "unique_source_samples": 96
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/dbus.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.62000012397766,
+      "source_gap_seconds_median": 0.564000129699707,
+      "source_gap_seconds_min": 0.10000014305114746,
+      "unique_source_samples": 98
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/docker.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.758000135421753,
+      "source_gap_seconds_median": 0.6029999256134033,
+      "source_gap_seconds_min": 0.10299992561340332,
+      "unique_source_samples": 98
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/docker.socket",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.790000200271606,
+      "source_gap_seconds_median": 0.622999906539917,
+      "source_gap_seconds_min": 0.10800004005432129,
+      "unique_source_samples": 98
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/fwupd.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.581000089645386,
+      "source_gap_seconds_median": 0.591999888420105,
+      "source_gap_seconds_min": 0.10199999809265137,
+      "unique_source_samples": 99
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/gdm.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.575000047683716,
+      "source_gap_seconds_median": 0.6039999723434448,
+      "source_gap_seconds_min": 0.10299992561340332,
+      "unique_source_samples": 99
+    },
+    {
+      "evaluation_points": 1183,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/gnome-remote-desktop.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.683000087738037,
+      "source_gap_seconds_median": 0.5880000591278076,
+      "source_gap_seconds_min": 0.11700010299682617,
+      "unique_source_samples": 97
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/kerneloops.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.796000003814697,
+      "source_gap_seconds_median": 0.6370000839233398,
+      "source_gap_seconds_min": 0.10700011253356934,
+      "unique_source_samples": 94
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/nvidia-persistenced.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.799999952316284,
+      "source_gap_seconds_median": 0.621999979019165,
+      "source_gap_seconds_min": 0.10700011253356934,
+      "unique_source_samples": 98
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/polkit.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.687999963760376,
+      "source_gap_seconds_median": 0.6050000190734863,
+      "source_gap_seconds_min": 0.10000014305114746,
+      "unique_source_samples": 98
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/power-profiles-daemon.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.649999856948853,
+      "source_gap_seconds_median": 0.6325000524520874,
+      "source_gap_seconds_min": 0.10500001907348633,
+      "unique_source_samples": 99
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/rsyslog.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.710000038146973,
+      "source_gap_seconds_median": 0.6400001049041748,
+      "source_gap_seconds_min": 0.10599994659423828,
+      "unique_source_samples": 98
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/rtkit-daemon.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.74400019645691,
+      "source_gap_seconds_median": 0.5780000686645508,
+      "source_gap_seconds_min": 0.1119999885559082,
+      "unique_source_samples": 98
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/snapd.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.67300009727478,
+      "source_gap_seconds_median": 0.6019999980926514,
+      "source_gap_seconds_min": 0.10100007057189941,
+      "unique_source_samples": 99
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/snapd.socket",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.671000003814697,
+      "source_gap_seconds_median": 0.6299999952316284,
+      "source_gap_seconds_min": 0.10599994659423828,
+      "unique_source_samples": 99
+    },
+    {
+      "evaluation_points": 1181,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/swap.img.swap",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.622999906539917,
+      "source_gap_seconds_median": 0.6169998645782471,
+      "source_gap_seconds_min": 0.11600017547607422,
+      "unique_source_samples": 98
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/switcheroo-control.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.630000114440918,
+      "source_gap_seconds_median": 0.5810000896453857,
+      "source_gap_seconds_min": 0.11500000953674316,
+      "unique_source_samples": 95
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/system-chrome\\x2dremote\\x2ddesktop.slice",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.66700005531311,
+      "source_gap_seconds_median": 0.621999979019165,
+      "source_gap_seconds_min": 0.1119999885559082,
+      "unique_source_samples": 98
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/system-modprobe.slice",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.735999822616577,
+      "source_gap_seconds_median": 0.6310000419616699,
+      "source_gap_seconds_min": 0.10399985313415527,
+      "unique_source_samples": 96
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/system-systemd\\x2dbacklight.slice",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.77900004386902,
+      "source_gap_seconds_median": 0.6165000200271606,
+      "source_gap_seconds_min": 0.10700011253356934,
+      "unique_source_samples": 97
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/system-systemd\\x2dfsck.slice",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.60199999809265,
+      "source_gap_seconds_median": 0.6110000610351562,
+      "source_gap_seconds_min": 0.10199999809265137,
+      "unique_source_samples": 99
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/systemd-journald.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.575000047683716,
+      "source_gap_seconds_median": 0.5910000801086426,
+      "source_gap_seconds_min": 0.10699987411499023,
+      "unique_source_samples": 98
+    },
+    {
+      "evaluation_points": 1183,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/systemd-logind.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.63599991798401,
+      "source_gap_seconds_median": 0.5860000848770142,
+      "source_gap_seconds_min": 0.10700011253356934,
+      "unique_source_samples": 99
+    },
+    {
+      "evaluation_points": 1183,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/systemd-oomd.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.76200008392334,
+      "source_gap_seconds_median": 0.6310000419616699,
+      "source_gap_seconds_min": 0.1230001449584961,
+      "unique_source_samples": 97
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/systemd-resolved.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.80999994277954,
+      "source_gap_seconds_median": 0.591499924659729,
+      "source_gap_seconds_min": 0.11299991607666016,
+      "unique_source_samples": 97
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/systemd-timesyncd.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.740999937057495,
+      "source_gap_seconds_median": 0.5899999141693115,
+      "source_gap_seconds_min": 0.10299992561340332,
+      "unique_source_samples": 99
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/systemd-udevd.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.622999906539917,
+      "source_gap_seconds_median": 0.5959999561309814,
+      "source_gap_seconds_min": 0.10500001907348633,
+      "unique_source_samples": 100
+    },
+    {
+      "evaluation_points": 1181,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/systemd-udevd.service/udev",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.597999811172485,
+      "source_gap_seconds_median": 0.5999999046325684,
+      "source_gap_seconds_min": 0.1099998950958252,
+      "unique_source_samples": 100
+    },
+    {
+      "evaluation_points": 1181,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/teamviewerd.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.694000005722046,
+      "source_gap_seconds_median": 0.5550000667572021,
+      "source_gap_seconds_min": 0.10700011253356934,
+      "unique_source_samples": 98
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/thermald.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.70900011062622,
+      "source_gap_seconds_median": 0.6400001049041748,
+      "source_gap_seconds_min": 0.10800004005432129,
+      "unique_source_samples": 96
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/udisks2.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.65999984741211,
+      "source_gap_seconds_median": 0.6010000705718994,
+      "source_gap_seconds_min": 0.10800004005432129,
+      "unique_source_samples": 96
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/unattended-upgrades.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.703999996185303,
+      "source_gap_seconds_median": 0.5839998722076416,
+      "source_gap_seconds_min": 0.10199999809265137,
+      "unique_source_samples": 100
+    },
+    {
+      "evaluation_points": 1183,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/upower.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.80400013923645,
+      "source_gap_seconds_median": 0.5690000057220459,
+      "source_gap_seconds_min": 0.10299992561340332,
+      "unique_source_samples": 98
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/uuidd.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.56499981880188,
+      "source_gap_seconds_median": 0.5755001306533813,
+      "source_gap_seconds_min": 0.11400008201599121,
+      "unique_source_samples": 99
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/system.slice/wpa_supplicant.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.688000202178955,
+      "source_gap_seconds_median": 0.6470000743865967,
+      "source_gap_seconds_min": 0.1119999885559082,
+      "unique_source_samples": 96
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.70800018310547,
+      "source_gap_seconds_median": 0.5864999294281006,
+      "source_gap_seconds_min": 0.10500001907348633,
+      "unique_source_samples": 101
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.593000173568726,
+      "source_gap_seconds_median": 0.6430000066757202,
+      "source_gap_seconds_min": 0.10299992561340332,
+      "unique_source_samples": 99
+    },
+    {
+      "evaluation_points": 1181,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/session-3.scope",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.8439998626709,
+      "source_gap_seconds_median": 0.6654999256134033,
+      "source_gap_seconds_min": 0.10400009155273438,
+      "unique_source_samples": 95
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.674000024795532,
+      "source_gap_seconds_median": 0.5844999551773071,
+      "source_gap_seconds_min": 0.10199999809265137,
+      "unique_source_samples": 97
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/app.slice",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.594000101089478,
+      "source_gap_seconds_median": 0.6500000953674316,
+      "source_gap_seconds_min": 0.10300016403198242,
+      "unique_source_samples": 98
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/app.slice/app-gnome-antigravity\\x2dide-9090.scope",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.79699993133545,
+      "source_gap_seconds_median": 0.6189999580383301,
+      "source_gap_seconds_min": 0.10099983215332031,
+      "unique_source_samples": 98
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/app.slice/app-gnome-indicator\\x2dmessages-4130.scope",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.79099988937378,
+      "source_gap_seconds_median": 0.5929999351501465,
+      "source_gap_seconds_min": 0.11100006103515625,
+      "unique_source_samples": 98
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/app.slice/app-gnome-org.gnome.Evolution\\x2dalarm\\x2dnotify-4185.scope",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.59500002861023,
+      "source_gap_seconds_median": 0.6380000114440918,
+      "source_gap_seconds_min": 0.10299992561340332,
+      "unique_source_samples": 98
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/app.slice/app-gnome-org.gnome.Settings-197354.scope",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.640000104904175,
+      "source_gap_seconds_median": 0.559499979019165,
+      "source_gap_seconds_min": 0.11100006103515625,
+      "unique_source_samples": 99
+    },
+    {
+      "evaluation_points": 1183,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/app.slice/app-gnome-org.gnome.SettingsDaemon.DiskUtilityNotify-4166.scope",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.668999910354614,
+      "source_gap_seconds_median": 0.6145000457763672,
+      "source_gap_seconds_min": 0.11400008201599121,
+      "unique_source_samples": 97
+    },
+    {
+      "evaluation_points": 1181,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/app.slice/app-gnome-update\\x2dnotifier-7000.scope",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.682000160217285,
+      "source_gap_seconds_median": 0.627000093460083,
+      "source_gap_seconds_min": 0.10199999809265137,
+      "unique_source_samples": 96
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/app.slice/app-gnome-x\\x2dterminal\\x2demulator-1485537.scope",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.77300000190735,
+      "source_gap_seconds_median": 0.5470001697540283,
+      "source_gap_seconds_min": 0.10300016403198242,
+      "unique_source_samples": 100
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/app.slice/app-gnome\\x2dsession\\x2dmanager.slice",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.695000171661377,
+      "source_gap_seconds_median": 0.6640000343322754,
+      "source_gap_seconds_min": 0.10800004005432129,
+      "unique_source_samples": 94
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/app.slice/app-gnome\\x2dsession\\x2dmanager.slice/gnome-session-manager@ubuntu.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.585999965667725,
+      "source_gap_seconds_median": 0.5899999141693115,
+      "source_gap_seconds_min": 0.11800003051757812,
+      "unique_source_samples": 99
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/app.slice/app-org.chromium.Chromium-9090.scope",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.674000024795532,
+      "source_gap_seconds_median": 0.6424999237060547,
+      "source_gap_seconds_min": 0.10800004005432129,
+      "unique_source_samples": 97
+    },
+    {
+      "evaluation_points": 1183,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/app.slice/app-org.gnome.Terminal.slice",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.729000091552734,
+      "source_gap_seconds_median": 0.6360000371932983,
+      "source_gap_seconds_min": 0.10899996757507324,
+      "unique_source_samples": 97
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/app.slice/app-org.gnome.Terminal.slice/gnome-terminal-server.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.835999965667725,
+      "source_gap_seconds_median": 0.5564999580383301,
+      "source_gap_seconds_min": 0.10599994659423828,
+      "unique_source_samples": 101
+    },
+    {
+      "evaluation_points": 1181,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/app.slice/app-org.gnome.Terminal.slice/vte-spawn-9f25a174-91bd-4fc6-ab55-614bf4ca12b8.scope",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.766000032424927,
+      "source_gap_seconds_median": 0.6149998903274536,
+      "source_gap_seconds_min": 0.10899996757507324,
+      "unique_source_samples": 99
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/app.slice/dbus.socket",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.793999910354614,
+      "source_gap_seconds_median": 0.6274999380111694,
+      "source_gap_seconds_min": 0.10600018501281738,
+      "unique_source_samples": 97
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/app.slice/dconf.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.73099994659424,
+      "source_gap_seconds_median": 0.6399999856948853,
+      "source_gap_seconds_min": 0.11700010299682617,
+      "unique_source_samples": 95
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/app.slice/evolution-addressbook-factory.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.703999996185303,
+      "source_gap_seconds_median": 0.5950000286102295,
+      "source_gap_seconds_min": 0.10299992561340332,
+      "unique_source_samples": 96
+    },
+    {
+      "evaluation_points": 1183,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/app.slice/evolution-calendar-factory.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.685999870300293,
+      "source_gap_seconds_median": 0.6629998683929443,
+      "source_gap_seconds_min": 0.11599993705749512,
+      "unique_source_samples": 96
+    },
+    {
+      "evaluation_points": 1183,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/app.slice/evolution-source-registry.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.521000146865845,
+      "source_gap_seconds_median": 0.590499997138977,
+      "source_gap_seconds_min": 0.10199999809265137,
+      "unique_source_samples": 99
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/app.slice/gcr-ssh-agent.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.549999952316284,
+      "source_gap_seconds_median": 0.6324999332427979,
+      "source_gap_seconds_min": 0.1119999885559082,
+      "unique_source_samples": 97
+    },
+    {
+      "evaluation_points": 1181,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/app.slice/gnome-keyring-daemon.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.600000143051147,
+      "source_gap_seconds_median": 0.652999997138977,
+      "source_gap_seconds_min": 0.1119999885559082,
+      "unique_source_samples": 97
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/app.slice/gnome-remote-desktop.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.805999994277954,
+      "source_gap_seconds_median": 0.561500072479248,
+      "source_gap_seconds_min": 0.10199999809265137,
+      "unique_source_samples": 99
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/app.slice/gnome-session-monitor.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.727999925613403,
+      "source_gap_seconds_median": 0.6480000019073486,
+      "source_gap_seconds_min": 0.10100007057189941,
+      "unique_source_samples": 97
+    },
+    {
+      "evaluation_points": 1181,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/app.slice/gpg-agent-ssh.socket",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.816999912261963,
+      "source_gap_seconds_median": 0.6210000514984131,
+      "source_gap_seconds_min": 0.11500000953674316,
+      "unique_source_samples": 96
+    },
+    {
+      "evaluation_points": 1183,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/app.slice/snap.code.code-0c8db93e-c1cc-4278-beb9-32931c5814e7.scope",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.64199995994568,
+      "source_gap_seconds_median": 0.6360000371932983,
+      "source_gap_seconds_min": 0.10500001907348633,
+      "unique_source_samples": 99
+    },
+    {
+      "evaluation_points": 1183,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/app.slice/snap.discord.discord-692ba559-1051-4bb4-b280-e4a5404a30e4.scope",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.67900013923645,
+      "source_gap_seconds_median": 0.6289999485015869,
+      "source_gap_seconds_min": 0.10199999809265137,
+      "unique_source_samples": 98
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/app.slice/snap.firefox.firefox-b12e6509-8cab-43b3-acb2-25207d770a22.scope",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.67300009727478,
+      "source_gap_seconds_median": 0.6365000009536743,
+      "source_gap_seconds_min": 0.11500000953674316,
+      "unique_source_samples": 97
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/app.slice/snap.snapd-desktop-integration.snapd-desktop-integration.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.664000034332275,
+      "source_gap_seconds_median": 0.6009998321533203,
+      "source_gap_seconds_min": 0.11400008201599121,
+      "unique_source_samples": 98
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/app.slice/snap.thunderbird.thunderbird-cc591ebf-808a-4719-9019-205ee8a91100.scope",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.615999937057495,
+      "source_gap_seconds_median": 0.6335000991821289,
+      "source_gap_seconds_min": 0.10199999809265137,
+      "unique_source_samples": 97
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/app.slice/speech-dispatcher.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.77300000190735,
+      "source_gap_seconds_median": 0.6129999160766602,
+      "source_gap_seconds_min": 0.125,
+      "unique_source_samples": 99
+    },
+    {
+      "evaluation_points": 1181,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/app.slice/xdg-desktop-portal-gnome.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.63100004196167,
+      "source_gap_seconds_median": 0.565500020980835,
+      "source_gap_seconds_min": 0.10800004005432129,
+      "unique_source_samples": 101
+    },
+    {
+      "evaluation_points": 1183,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/app.slice/xdg-desktop-portal-gtk.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.555999994277954,
+      "source_gap_seconds_median": 0.626000165939331,
+      "source_gap_seconds_min": 0.10899996757507324,
+      "unique_source_samples": 98
+    },
+    {
+      "evaluation_points": 1181,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/background.slice",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.77900004386902,
+      "source_gap_seconds_median": 0.5744999647140503,
+      "source_gap_seconds_min": 0.1099998950958252,
+      "unique_source_samples": 97
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/background.slice/tracker-miner-fs-3.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.680000066757202,
+      "source_gap_seconds_median": 0.6459999084472656,
+      "source_gap_seconds_min": 0.11600017547607422,
+      "unique_source_samples": 96
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/init.scope",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.602999925613403,
+      "source_gap_seconds_median": 0.6759998798370361,
+      "source_gap_seconds_min": 0.10600018501281738,
+      "unique_source_samples": 96
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/session.slice",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.679999828338623,
+      "source_gap_seconds_median": 0.6069998741149902,
+      "source_gap_seconds_min": 0.11100006103515625,
+      "unique_source_samples": 96
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/session.slice/at-spi-dbus-bus.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.688999891281128,
+      "source_gap_seconds_median": 0.6024999618530273,
+      "source_gap_seconds_min": 0.1119999885559082,
+      "unique_source_samples": 97
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/session.slice/dbus.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.597999811172485,
+      "source_gap_seconds_median": 0.621999979019165,
+      "source_gap_seconds_min": 0.11700010299682617,
+      "unique_source_samples": 96
+    },
+    {
+      "evaluation_points": 1183,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/session.slice/filter-chain.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.668999910354614,
+      "source_gap_seconds_median": 0.6359999179840088,
+      "source_gap_seconds_min": 0.10299992561340332,
+      "unique_source_samples": 94
+    },
+    {
+      "evaluation_points": 1181,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/session.slice/gvfs-afc-volume-monitor.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.676999807357788,
+      "source_gap_seconds_median": 0.5794999599456787,
+      "source_gap_seconds_min": 0.12299990653991699,
+      "unique_source_samples": 99
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/session.slice/gvfs-daemon.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.80900001525879,
+      "source_gap_seconds_median": 0.6070001125335693,
+      "source_gap_seconds_min": 0.10099983215332031,
+      "unique_source_samples": 100
+    },
+    {
+      "evaluation_points": 1181,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/session.slice/gvfs-goa-volume-monitor.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.713000059127808,
+      "source_gap_seconds_median": 0.625,
+      "source_gap_seconds_min": 0.10800004005432129,
+      "unique_source_samples": 98
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/session.slice/gvfs-gphoto2-volume-monitor.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.652000188827515,
+      "source_gap_seconds_median": 0.6370000839233398,
+      "source_gap_seconds_min": 0.10099983215332031,
+      "unique_source_samples": 96
+    },
+    {
+      "evaluation_points": 1181,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/session.slice/gvfs-metadata.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.658999919891357,
+      "source_gap_seconds_median": 0.5889999866485596,
+      "source_gap_seconds_min": 0.10400009155273438,
+      "unique_source_samples": 100
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/session.slice/gvfs-mtp-volume-monitor.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.680000066757202,
+      "source_gap_seconds_median": 0.6050000190734863,
+      "source_gap_seconds_min": 0.1119999885559082,
+      "unique_source_samples": 98
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/session.slice/gvfs-udisks2-volume-monitor.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.71500015258789,
+      "source_gap_seconds_median": 0.567000150680542,
+      "source_gap_seconds_min": 0.10699987411499023,
+      "unique_source_samples": 100
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/session.slice/org.freedesktop.IBus.session.GNOME.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.82800006866455,
+      "source_gap_seconds_median": 0.6605000495910645,
+      "source_gap_seconds_min": 0.10599994659423828,
+      "unique_source_samples": 97
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.SettingsDaemon.A11ySettings.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.67300009727478,
+      "source_gap_seconds_median": 0.5749999284744263,
+      "source_gap_seconds_min": 0.10100007057189941,
+      "unique_source_samples": 99
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.SettingsDaemon.Color.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.551999807357788,
+      "source_gap_seconds_median": 0.5820000171661377,
+      "source_gap_seconds_min": 0.10400009155273438,
+      "unique_source_samples": 100
+    },
+    {
+      "evaluation_points": 1183,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.SettingsDaemon.Datetime.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.74899983406067,
+      "source_gap_seconds_median": 0.5624998807907104,
+      "source_gap_seconds_min": 0.10400009155273438,
+      "unique_source_samples": 101
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.SettingsDaemon.Housekeeping.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.615999937057495,
+      "source_gap_seconds_median": 0.562000036239624,
+      "source_gap_seconds_min": 0.10699987411499023,
+      "unique_source_samples": 99
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.SettingsDaemon.Keyboard.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.6560001373291,
+      "source_gap_seconds_median": 0.659000039100647,
+      "source_gap_seconds_min": 0.10400009155273438,
+      "unique_source_samples": 97
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.SettingsDaemon.MediaKeys.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.628999948501587,
+      "source_gap_seconds_median": 0.5425000190734863,
+      "source_gap_seconds_min": 0.10199999809265137,
+      "unique_source_samples": 101
+    },
+    {
+      "evaluation_points": 1183,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.SettingsDaemon.Power.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.674999952316284,
+      "source_gap_seconds_median": 0.6404999494552612,
+      "source_gap_seconds_min": 0.125,
+      "unique_source_samples": 95
+    },
+    {
+      "evaluation_points": 1181,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.SettingsDaemon.PrintNotifications.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.753000020980835,
+      "source_gap_seconds_median": 0.6080000400543213,
+      "source_gap_seconds_min": 0.10299992561340332,
+      "unique_source_samples": 98
+    },
+    {
+      "evaluation_points": 1181,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.SettingsDaemon.Rfkill.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.812000036239624,
+      "source_gap_seconds_median": 0.620999813079834,
+      "source_gap_seconds_min": 0.10299992561340332,
+      "unique_source_samples": 96
+    },
+    {
+      "evaluation_points": 1181,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.SettingsDaemon.ScreensaverProxy.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.608999967575073,
+      "source_gap_seconds_median": 0.6430001258850098,
+      "source_gap_seconds_min": 0.10699987411499023,
+      "unique_source_samples": 96
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.SettingsDaemon.Sharing.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.619999885559082,
+      "source_gap_seconds_median": 0.562999963760376,
+      "source_gap_seconds_min": 0.10599994659423828,
+      "unique_source_samples": 98
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.SettingsDaemon.Smartcard.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.69099998474121,
+      "source_gap_seconds_median": 0.6345000267028809,
+      "source_gap_seconds_min": 0.10299992561340332,
+      "unique_source_samples": 99
+    },
+    {
+      "evaluation_points": 1181,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.SettingsDaemon.Sound.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.634999990463257,
+      "source_gap_seconds_median": 0.5840001106262207,
+      "source_gap_seconds_min": 0.1099998950958252,
+      "unique_source_samples": 96
+    },
+    {
+      "evaluation_points": 1181,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.SettingsDaemon.Wacom.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.60699987411499,
+      "source_gap_seconds_median": 0.5774998664855957,
+      "source_gap_seconds_min": 0.12299990653991699,
+      "unique_source_samples": 97
+    },
+    {
+      "evaluation_points": 1181,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.SettingsDaemon.XSettings.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.630000114440918,
+      "source_gap_seconds_median": 0.6150000095367432,
+      "source_gap_seconds_min": 0.10500001907348633,
+      "unique_source_samples": 96
+    },
+    {
+      "evaluation_points": 1183,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.Shell@x11.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.615000009536743,
+      "source_gap_seconds_median": 0.5630000829696655,
+      "source_gap_seconds_min": 0.10599994659423828,
+      "unique_source_samples": 101
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/session.slice/pipewire-pulse.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.73799991607666,
+      "source_gap_seconds_median": 0.624000072479248,
+      "source_gap_seconds_min": 0.10699987411499023,
+      "unique_source_samples": 98
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/session.slice/pipewire.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.532999992370605,
+      "source_gap_seconds_median": 0.625999927520752,
+      "source_gap_seconds_min": 0.10300016403198242,
+      "unique_source_samples": 96
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/session.slice/wireplumber.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.628999948501587,
+      "source_gap_seconds_median": 0.6180000305175781,
+      "source_gap_seconds_min": 0.10300016403198242,
+      "unique_source_samples": 100
+    },
+    {
+      "evaluation_points": 1181,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/session.slice/xdg-desktop-portal.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.59999990463257,
+      "source_gap_seconds_median": 0.6019999980926514,
+      "source_gap_seconds_min": 0.10299992561340332,
+      "unique_source_samples": 100
+    },
+    {
+      "evaluation_points": 1182,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/session.slice/xdg-document-portal.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.657999992370605,
+      "source_gap_seconds_median": 0.59850013256073,
+      "source_gap_seconds_min": 0.11100006103515625,
+      "unique_source_samples": 97
+    },
+    {
+      "evaluation_points": 1181,
+      "metric": {
+        "cpu": "total",
+        "id": "/user.slice/user-1000.slice/user@1000.service/session.slice/xdg-permission-store.service",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 21.75499987602234,
+      "source_gap_seconds_median": 0.6140000820159912,
+      "source_gap_seconds_min": 0.10400009155273438,
+      "unique_source_samples": 97
+    }
+  ],
+  "explanation": "Source-timestamp queries expose the timestamp of the newest raw sample selected at each 100 ms evaluation point. Repeated source timestamps therefore identify stale/reused values.",
+  "node_cpu_source_cadence": [
+    {
+      "evaluation_points": 1210,
+      "metric": {
+        "cpu": "0",
+        "instance": "prometheus_01s_node_exporter:9100",
+        "job": "node-exporter",
+        "mode": "idle"
+      },
+      "source_gap_seconds_max": 0.10400009155273438,
+      "source_gap_seconds_median": 0.09999990463256836,
+      "source_gap_seconds_min": 0.09599995613098145,
+      "unique_source_samples": 1210
+    }
+  ],
+  "target_success": [
+    {
+      "evaluation_points": 1210,
+      "metric": {
+        "__name__": "up",
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "success_ratio": 0.09338842975206611,
+      "successful_points": 113
+    },
+    {
+      "evaluation_points": 1210,
+      "metric": {
+        "__name__": "up",
+        "instance": "prometheus_01s_node_exporter:9100",
+        "job": "node-exporter"
+      },
+      "success_ratio": 1.0,
+      "successful_points": 1210
+    }
+  ],
+  "up_source_cadence": [
+    {
+      "evaluation_points": 1210,
+      "metric": {
+        "instance": "prometheus_01s_cadvisor:8080",
+        "job": "cadvisor"
+      },
+      "source_gap_seconds_max": 0.14400005340576172,
+      "source_gap_seconds_median": 0.10100007057189941,
+      "source_gap_seconds_min": 0.09999990463256836,
+      "unique_source_samples": 1187
+    },
+    {
+      "evaluation_points": 1210,
+      "metric": {
+        "instance": "prometheus_01s_node_exporter:9100",
+        "job": "node-exporter"
+      },
+      "source_gap_seconds_max": 0.10400009155273438,
+      "source_gap_seconds_median": 0.09999990463256836,
+      "source_gap_seconds_min": 0.09599995613098145,
+      "unique_source_samples": 1210
+    }
+  ]
+}

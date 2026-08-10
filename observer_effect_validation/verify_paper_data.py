@@ -2,6 +2,7 @@ import os
 import sys
 import re
 import statistics
+import json
 
 from experiment_utils import read_metric_means
 
@@ -46,6 +47,29 @@ for name, info in experiments.items():
         "ram_std": round(statistics.stdev(ram_means), 2),
     }
 
+prometheus_300ms_summary = os.path.join(
+    parent_dir,
+    "test_prometheus",
+    "prometheus_300ms_replicates",
+    "summary.json",
+)
+if not os.path.exists(prometheus_300ms_summary):
+    raise FileNotFoundError(
+        f"missing replicated 300 ms summary: {prometheus_300ms_summary}"
+    )
+with open(prometheus_300ms_summary, "r", encoding="utf-8") as summary_file:
+    prom_300ms = json.load(summary_file)
+if prom_300ms.get("replicates") != num_runs:
+    raise ValueError("the Prometheus 300 ms summary does not contain six replicates")
+if not prom_300ms.get("all_runs_scrape_complete"):
+    raise ValueError("at least one Prometheus 300 ms replicate was incomplete")
+csv_data["prom_300ms"] = {
+    "cpu": round(prom_300ms["cpu_percent_mean"], 2),
+    "rss": round(prom_300ms["ram_mb_mean"], 2),
+    "cpu_std": round(prom_300ms["cpu_percent_sample_stddev"], 2),
+    "ram_std": round(prom_300ms["ram_mb_sample_stddev"], 2),
+}
+
 # 2. Parse paper.tex table
 if not os.path.exists(paper_path):
     print(f"Error: paper.tex not found at {paper_path}")
@@ -69,11 +93,12 @@ row_mapping = {
     r"\textit{SecBench} & 1.0\,s & 4 Containers, 11 PIDs": "exp_1s_all",
     r"\textit{SecBench} & 0.1\,s & 4 Containers, 11 PIDs": "exp_0.1s_all",
     r"\textit{SecBench} & 0.1\,s & 2 Containers": "exp_0.1s_2c",
-    r"Prometheus Stack (3 Cont.)": "prom_only",
+    r"Prometheus Stack (3 Cont.) & 1.0": "prom_only",
+    r"Prometheus Stack (3 Cont.) & 0.3": "prom_300ms",
 }
 
 print("="*90)
-print("             DATA CONSISTENCY CHECKER FOR PAPER.TEX (6-ROW EDITION)")
+print("             DATA CONSISTENCY CHECKER FOR PAPER.TEX (7-ROW EDITION)")
 print("="*90)
 print(f"{'Configuration':<35} | {'CSV CPU/RAM':<15} | {'Paper CPU/RAM':<15} | {'Status':<10}")
 print("-"*90)
@@ -100,6 +125,7 @@ for row in table_rows:
                 paper_ram = float(ram_str)
             except ValueError:
                 print(f"Failed to parse values from row: {row_clean}")
+                all_match = False
                 continue
             
             csv_vals = csv_data.get(matched_name)
@@ -126,3 +152,4 @@ if all_match:
 else:
     print("WARNING: Some mismatching metrics were detected between the paper and the raw CSVs.")
 print("="*90)
+sys.exit(0 if all_match else 1)

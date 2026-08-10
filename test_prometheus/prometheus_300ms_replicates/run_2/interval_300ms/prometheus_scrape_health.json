@@ -1,0 +1,116 @@
+{
+  "current_up": {
+    "data": {
+      "result": [
+        {
+          "metric": {
+            "__name__": "up",
+            "instance": "prometheus_01s_node_exporter:9100",
+            "job": "node-exporter"
+          },
+          "value": [
+            1786373767.189,
+            "1"
+          ]
+        },
+        {
+          "metric": {
+            "__name__": "up",
+            "instance": "prometheus_01s_cadvisor:8080",
+            "job": "cadvisor"
+          },
+          "value": [
+            1786373767.189,
+            "1"
+          ]
+        }
+      ],
+      "resultType": "vector"
+    },
+    "status": "success"
+  },
+  "max_scrape_duration_seconds_last_30s": {
+    "data": {
+      "result": [
+        {
+          "metric": {
+            "instance": "prometheus_01s_node_exporter:9100",
+            "job": "node-exporter"
+          },
+          "value": [
+            1786373767.199,
+            "0.057060635"
+          ]
+        },
+        {
+          "metric": {
+            "instance": "prometheus_01s_cadvisor:8080",
+            "job": "cadvisor"
+          },
+          "value": [
+            1786373767.199,
+            "0.180793858"
+          ]
+        }
+      ],
+      "resultType": "vector"
+    },
+    "status": "success"
+  },
+  "samples_last_30s": {
+    "data": {
+      "result": [
+        {
+          "metric": {
+            "instance": "prometheus_01s_node_exporter:9100",
+            "job": "node-exporter"
+          },
+          "value": [
+            1786373767.192,
+            "100"
+          ]
+        },
+        {
+          "metric": {
+            "instance": "prometheus_01s_cadvisor:8080",
+            "job": "cadvisor"
+          },
+          "value": [
+            1786373767.192,
+            "100"
+          ]
+        }
+      ],
+      "resultType": "vector"
+    },
+    "status": "success"
+  },
+  "successful_samples_last_30s": {
+    "data": {
+      "result": [
+        {
+          "metric": {
+            "instance": "prometheus_01s_node_exporter:9100",
+            "job": "node-exporter"
+          },
+          "value": [
+            1786373767.196,
+            "100"
+          ]
+        },
+        {
+          "metric": {
+            "instance": "prometheus_01s_cadvisor:8080",
+            "job": "cadvisor"
+          },
+          "value": [
+            1786373767.196,
+            "100"
+          ]
+        }
+      ],
+      "resultType": "vector"
+    },
+    "status": "success"
+  }
+}

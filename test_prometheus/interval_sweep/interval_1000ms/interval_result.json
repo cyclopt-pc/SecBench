@@ -1,0 +1,282 @@
+{
+  "all_scrapes_complete": true,
+  "duration_seconds": 120.0,
+  "exact_configured_cadence_achieved": false,
+  "failure_reasons": [
+    "worker_cpu/prometheus_01s_worker_1: maximum source gap 1.9890000820159912 exceeds 1.500000 s",
+    "worker_cpu/prometheus_01s_worker_2: maximum source gap 1.9879999160766602 exceeds 1.500000 s",
+    "worker_cpu/prometheus_01s_worker_3: maximum source gap 1.9739999771118164 exceeds 1.500000 s",
+    "worker_cpu/prometheus_01s_worker_4: maximum source gap 1.9909999370574951 exceeds 1.500000 s",
+    "worker_memory/prometheus_01s_worker_1: maximum source gap 1.9890000820159912 exceeds 1.500000 s",
+    "worker_memory/prometheus_01s_worker_2: maximum source gap 1.9879999160766602 exceeds 1.500000 s",
+    "worker_memory/prometheus_01s_worker_3: maximum source gap 1.9739999771118164 exceeds 1.500000 s",
+    "worker_memory/prometheus_01s_worker_4: maximum source gap 1.9909999370574951 exceeds 1.500000 s"
+  ],
+  "host_series": {
+    "node_cpu": {
+      "fresh_samples": 121,
+      "source_gap_seconds": {
+        "count": 120,
+        "max": 1.0,
+        "mean": 1.0,
+        "median": 1.0,
+        "min": 1.0,
+        "p95": 1.0,
+        "p99": 1.0
+      }
+    }
+  },
+  "interval_milliseconds": 1000,
+  "observer_overhead": {
+    "avg_cpu": 36.47509615384614,
+    "avg_ram_mb": 162.89141376201923,
+    "raw_samples": 119,
+    "steady_samples": 104
+  },
+  "query_evaluation_step_milliseconds": 50,
+  "scrape_completion_failure_reasons": [],
+  "targets": {
+    "cadvisor": {
+      "attempted_scrapes": 121,
+      "failed_scrapes": 0,
+      "fresh_samples": 121,
+      "samples_returned_per_scrape": {
+        "count": 121,
+        "max": 5403.0,
+        "mean": 5403.0,
+        "median": 5403.0,
+        "min": 5403.0,
+        "p95": 5403.0,
+        "p99": 5403.0
+      },
+      "scrape_duration_seconds": {
+        "count": 121,
+        "max": 0.159963968,
+        "mean": 0.14191278166942148,
+        "median": 0.142733383,
+        "min": 0.118335056,
+        "p95": 0.155695108,
+        "p99": 0.15945690399999998
+      },
+      "source_gap_seconds": {
+        "count": 120,
+        "max": 1.0,
+        "mean": 1.0,
+        "median": 1.0,
+        "min": 1.0,
+        "p95": 1.0,
+        "p99": 1.0
+      },
+      "success_ratio": 1.0,
+      "successful_scrapes": 121
+    },
+    "node-exporter": {
+      "attempted_scrapes": 120,
+      "failed_scrapes": 0,
+      "fresh_samples": 120,
+      "samples_returned_per_scrape": {
+        "count": 120,
+        "max": 1179.0,
+        "mean": 1179.0,
+        "median": 1179.0,
+        "min": 1179.0,
+        "p95": 1179.0,
+        "p99": 1179.0
+      },
+      "scrape_duration_seconds": {
+        "count": 120,
+        "max": 0.10698692,
+        "mean": 0.07007218848333334,
+        "median": 0.071048629,
+        "min": 0.037961049,
+        "p95": 0.0946787525,
+        "p99": 0.10364634401
+      },
+      "source_gap_seconds": {
+        "count": 119,
+        "max": 1.0,
+        "mean": 1.0,
+        "median": 1.0,
+        "min": 1.0,
+        "p95": 1.0,
+        "p99": 1.0
+      },
+      "success_ratio": 1.0,
+      "successful_scrapes": 120
+    }
+  },
+  "workload_series": {
+    "worker_cpu": {
+      "prometheus_01s_worker_1": {
+        "fresh_samples": 83,
+        "source_gap_seconds": {
+          "count": 82,
+          "max": 1.9890000820159912,
+          "mean": 1.4422317074566353,
+          "median": 1.3934999704360962,
+          "min": 1.008000135421753,
+          "p95": 1.9616499781608583,
+          "p99": 1.987380006313324
+        },
+        "values": {
+          "count": 83,
+          "max": 17.572123,
+          "mean": 9.827989204819277,
+          "median": 9.894055,
+          "min": 1.766564,
+          "p95": 16.8931744,
+          "p99": 17.45285728
+        }
+      },
+      "prometheus_01s_worker_2": {
+        "fresh_samples": 81,
+        "source_gap_seconds": {
+          "count": 80,
+          "max": 1.9879999160766602,
+          "mean": 1.4824374973773957,
+          "median": 1.46750009059906,
+          "min": 1.003000020980835,
+          "p95": 1.9482499599456786,
+          "p99": 1.9808900547027588
+        },
+        "values": {
+          "count": 81,
+          "max": 17.777808,
+          "mean": 9.651690987654321,
+          "median": 9.49861,
+          "min": 1.85742,
+          "p95": 16.808976,
+          "p99": 17.6099824
+        }
+      },
+      "prometheus_01s_worker_3": {
+        "fresh_samples": 80,
+        "source_gap_seconds": {
+          "count": 79,
+          "max": 1.9739999771118164,
+          "mean": 1.504468356506734,
+          "median": 1.5350000858306885,
+          "min": 1.0069999694824219,
+          "p95": 1.9395999670028685,
+          "p99": 1.9700998878479004
+        },
+        "values": {
+          "count": 80,
+          "max": 17.531782,
+          "mean": 9.4601948,
+          "median": 9.4468815,
+          "min": 1.821724,
+          "p95": 16.5683176,
+          "p99": 17.37239318
+        }
+      },
+      "prometheus_01s_worker_4": {
+        "fresh_samples": 83,
+        "source_gap_seconds": {
+          "count": 82,
+          "max": 1.9909999370574951,
+          "mean": 1.437658536724928,
+          "median": 1.467499852180481,
+          "min": 1.0079998970031738,
+          "p95": 1.82849999666214,
+          "p99": 1.9691299772262572
+        },
+        "values": {
+          "count": 83,
+          "max": 17.269644,
+          "mean": 9.336927421686747,
+          "median": 9.180721,
+          "min": 1.728483,
+          "p95": 16.306196399999997,
+          "p99": 17.113306899999998
+        }
+      }
+    },
+    "worker_memory": {
+      "prometheus_01s_worker_1": {
+        "fresh_samples": 83,
+        "source_gap_seconds": {
+          "count": 82,
+          "max": 1.9890000820159912,
+          "mean": 1.4422317074566353,
+          "median": 1.3934999704360962,
+          "min": 1.008000135421753,
+          "p95": 1.9616499781608583,
+          "p99": 1.987380006313324
+        },
+        "values": {
+          "count": 83,
+          "max": 11755520.0,
+          "mean": 7135626.795180723,
+          "median": 6672384.0,
+          "min": 5611520.0,
+          "p95": 11156275.2,
+          "p99": 11527127.039999997
+        }
+      },
+      "prometheus_01s_worker_2": {
+        "fresh_samples": 81,
+        "source_gap_seconds": {
+          "count": 80,
+          "max": 1.9879999160766602,
+          "mean": 1.4824374973773957,
+          "median": 1.46750009059906,
+          "min": 1.003000020980835,
+          "p95": 1.9482499599456786,
+          "p99": 1.9808900547027588
+        },
+        "values": {
+          "count": 81,
+          "max": 11476992.0,
+          "mean": 7162740.9382716045,
+          "median": 6868992.0,
+          "min": 5627904.0,
+          "p95": 10391552.0,
+          "p99": 11378688.0
+        }
+      },
+      "prometheus_01s_worker_3": {
+        "fresh_samples": 80,
+        "source_gap_seconds": {
+          "count": 79,
+          "max": 1.9739999771118164,
+          "mean": 1.504468356506734,
+          "median": 1.5350000858306885,
+          "min": 1.0069999694824219,
+          "p95": 1.9395999670028685,
+          "p99": 1.9700998878479004
+        },
+        "values": {
+          "count": 80,
+          "max": 11616256.0,
+          "mean": 7471616.0,
+          "median": 6809600.0,
+          "min": 5464064.0,
+          "p95": 10677452.799999999,
+          "p99": 11363860.479999999
+        }
+      },
+      "prometheus_01s_worker_4": {
+        "fresh_samples": 83,
+        "source_gap_seconds": {
+          "count": 82,
+          "max": 1.9909999370574951,
+          "mean": 1.437658536724928,
+          "median": 1.467499852180481,
+          "min": 1.0079998970031738,
+          "p95": 1.82849999666214,
+          "p99": 1.9691299772262572
+        },
+        "values": {
+          "count": 83,
+          "max": 11460608.0,
+          "mean": 7277358.265060241,
+          "median": 6656000.0,
+          "min": 5484544.0,
+          "p95": 10856857.599999998,
+          "p99": 11457249.28
+        }
+      }
+    }
+  }
+}
