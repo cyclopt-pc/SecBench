@@ -11,9 +11,9 @@ authors = [
     { name = "Eleftherios", email = "eleftherk@ece.auth.gr" }
 ]
 license = { text = "GPL-3.0-only" }
-requires-python = ">=3.8"
+requires-python = ">=3.9"
 dependencies = [
-    "numpy==1.24.4",
+    "numpy==1.26.4",
     "psutil==7.2.2",
     "matplotlib==3.7.5",
     "python-dotenv==1.0.1",

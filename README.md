@@ -14,12 +14,12 @@
 
 ## Requirements by mode
 
-The core library supports host command, PID, and system monitoring on Python 3.8+
+The core library supports host command, PID, and system monitoring on Python 3.9+
 without Docker. Container and GUI features have additional requirements:
 
 | Mode | Required software and host assumptions |
 |---|---|
-| Host command, PID, or system monitoring | Python 3.8+ and the core package. |
+| Host command, PID, or system monitoring | Python 3.9+ and the core package. |
 | Docker container or hybrid monitoring | Linux host with cgroup v2 mounted at `/sys/fs/cgroup`, Docker Engine, and permission to access its socket. |
 | gVisor execution | The Docker requirements plus `runsc` registered as a Docker runtime. |
 | GPU telemetry | NVIDIA hardware, a compatible driver/NVML installation, and `nvidia-ml-py` (installed with the core package). GPU fields are omitted when unavailable. |
