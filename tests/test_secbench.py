@@ -5,6 +5,7 @@ import time
 import csv
 import json
 import subprocess
+from types import SimpleNamespace
 import psutil
 import numpy as np
 import matplotlib
@@ -15,6 +16,31 @@ from secbench.secbench import SecBench
 from monitoring_gui.consumer import consumer_manager
 
 class TestInitialization:
+    def test_host_only_construction_does_not_connect_to_docker(self, secbench_env, monkeypatch):
+        def docker_must_not_be_contacted():
+            raise AssertionError("host-only construction contacted Docker")
+
+        monkeypatch.setattr(
+            "secbench.utils.docker_manager.docker",
+            SimpleNamespace(from_env=docker_must_not_be_contacted),
+        )
+        bm = SecBench(cwd=str(secbench_env["tmp_path"]), save_to_file=False)
+
+        assert bm.docker_client is None
+
+    def test_docker_mode_reports_clear_error_when_daemon_is_unavailable(self, secbench_env, monkeypatch):
+        def docker_is_unavailable():
+            raise OSError("no Docker socket")
+
+        monkeypatch.setattr(
+            "secbench.utils.docker_manager.docker",
+            SimpleNamespace(from_env=docker_is_unavailable),
+        )
+        bm = SecBench(cwd=str(secbench_env["tmp_path"]), save_to_file=False)
+
+        with pytest.raises(RuntimeError, match="reachable Docker Engine"):
+            bm._require_docker()
+
     def test_all_constructor_params(self):
         bm = SecBench(
             interval=0.15,

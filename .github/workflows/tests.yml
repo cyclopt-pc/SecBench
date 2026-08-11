@@ -71,3 +71,23 @@ jobs:
         pip install pytest
     - name: Run Docker tests
       run: pytest tests/test_docker.py -v
+
+  package-tests:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+        cache: 'pip'
+    - name: Build distributions
+      run: |
+        python -m pip install --upgrade pip build
+        python -m build
+    - name: Install wheel in a clean environment
+      run: |
+        python -m venv /tmp/secbench-wheel-test
+        /tmp/secbench-wheel-test/bin/pip install dist/*.whl
+        /tmp/secbench-wheel-test/bin/python -c "from secbench import SecBench; assert SecBench(save_to_file=False).docker_client is None"
+        /tmp/secbench-wheel-test/bin/python -c "from secbench.utils.docker_manager import DockerManager; import tempfile; from pathlib import Path; output = Path(tempfile.mkdtemp()); DockerManager('.', 'host').create_dockerfile(str(output), 'python', '3.12'); assert (output / 'Dockerfile').exists(); import monitoring_gui.app"

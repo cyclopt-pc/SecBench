@@ -120,17 +120,17 @@ System Monitoring \sep Performance Benchmarking \sep Secure Execution \sep gViso
 \hline
 \textbf{Nr.} & \textbf{Code metadata description} & \textbf{Please fill in this column} \\
 \hline
-C1 & Current code version & v1.0 \\
+C1 & Current code version & v1.0.0 \\
 \hline
 C2 & Permanent GitHub link to code/repository used for this code version & \url{https://github.com/Eleftherk/SecBench} \\
 \hline
-C3 & Legal Code License   & ????? \\
+C3 & Legal Code License   & GPL-3.0-only \\
 \hline
 C4 & Code versioning system used & git \\
 \hline
 C5 & Software code languages, tools, and services used & Python, Docker, gVisor, AMQP (CloudAMQP), PyNVML (NVML) \\
 \hline
-C6 & Compilation requirements, operating environments \& dependencies & Linux OS, Python 3.8+, Docker Engine, gVisor (\texttt{runsc}) \\
+C6 & Compilation requirements, operating environments \& dependencies & Required: Linux OS, Python 3.8+, core Python dependencies. Optional: Docker Engine with readable cgroup\,v2 (container/hybrid modes), gVisor (\texttt{runsc}), NVIDIA/NVML, AMQP broker, Dash/Plotly, Node.js, and R. \\
 \hline
 C7 & If available Link to developer documentation/manual & \url{https://github.com/Eleftherk/SecBench/blob/main/README.md} \\
 \hline
@@ -148,7 +148,7 @@ C8 & Support email for questions & eleftherk@ece.auth.gr\\
 
 \item Motivation and significance\\
 
-Software quality, particularly performance efficiency, is a growing concern for modern enterprises and is often intrinsically tied to system security. While numerous performance testing tools currently exist, researchers and practitioners still encounter several significant challenges in the field. First, some standard time-series monitoring tools do not support sub-second sampling, and coarse intervals can miss transient micro-bursts and short-lived execution spikes. Other, like Prometheus, accepts sub-second scrape intervals \cite{prometheus_configuration}, although the interval between fresh measurements remains exporter-dependent. Conversely, high-frequency collection can introduce CPU and memory overhead that distorts the system's baseline performance and compromises benchmark accuracy, a phenomenon known as the observer effect.
+Software quality, particularly performance efficiency, is a growing concern for modern enterprises and is often intrinsically tied to system security. While numerous performance testing tools currently exist, researchers and practitioners still encounter several significant challenges in the field. First, some standard time-series monitoring tools do not support sub-second sampling, and coarse intervals can miss transient micro-bursts and short-lived execution spikes. Others, such as Prometheus, accept sub-second scrape intervals \cite{prometheus_configuration}, although the interval between fresh measurements remains exporter-dependent. Conversely, high-frequency collection can introduce CPU and memory overhead that distorts the system's baseline performance and compromises benchmark accuracy, a phenomenon known as the observer effect.
 
 Another critical challenge in performance evaluation is the benchmarking of untrusted code. Executing user-submitted scripts on shared clusters introduces severe security risks, including kernel privilege escalation and host compromise. Standard Docker (\texttt{runc}) containers \cite{merkel2014docker} share the host kernel, lacking the robust isolation required to safely execute untrusted code. Hardened sandboxes like Google gVisor (\texttt{runsc}) \cite{gvisor2020google} solve this security gap, but running standard monitoring agents inside these sandboxes introduces severe performance penalties due to gVisor's system call interception architecture. Furthermore, existing container monitors are typically passive tools designed for long-running services and do not manage the execution lifecycle of short-lived sandboxed benchmark workloads.
 
@@ -519,7 +519,7 @@ The impact of \textit{SecBench} is multifaceted, addressing critical gaps in sec
 
 This paper presented \textit{SecBench}, an open-source framework that unifies high-frequency, multi-level resource monitoring, secure sandboxed execution, and real-time visual telemetry into a single cohesive tool. The framework offers five distinct benchmarking modes---command execution, multi-language script orchestration, PID attachment, system-wide monitoring, and hybrid PID-plus-container profiling---enabling researchers and practitioners to address a broad spectrum of performance evaluation scenarios through a minimal Python API.
 
-    \textit{SecBench} distinguishes itself from traditional profiling tools through several core architectural advantages. Primarily, it operates at a sub-second sampling rate with recursive child-process tree aggregation, extending seamlessly into containerized environments. Notably, for container monitoring, the framework extracts telemetry directly from the host's \texttt{sysfs cgroup} interface. This approach eliminates reliance on the Docker engine and effectively bypasses the system call interception overhead inherent in hardened sandboxes like gVisor. Furthermore, \textit{SecBench} employs an outbound-only AMQP push architecture, eliminating the need for inbound port exposure or complex host network configuration. Finally, the integrated web dashboard provides researchers accessible, real-time visualization of the resulting metrics.
+    \textit{SecBench} distinguishes itself from traditional profiling tools through several core architectural advantages. Primarily, it operates at a sub-second sampling rate with recursive child-process tree aggregation, extending seamlessly into containerized environments. Notably, for container monitoring, the framework reads telemetry directly from the host's \texttt{sysfs cgroup} interface rather than Docker's stats API, while Docker remains responsible for container lifecycle and metadata. This approach bypasses the system call interception overhead inherent in hardened sandboxes like gVisor. Furthermore, \textit{SecBench} employs an outbound-only AMQP push architecture, eliminating the need for inbound port exposure or complex host network configuration. Finally, the integrated web dashboard provides researchers accessible, real-time visualization of the resulting metrics.
 
     On the evaluated host and four-container workload, SecBench's 0.1\,s configuration achieved 111.7\,ms mean row spacing while consuming $10.43\pm0.91$\% observer CPU. The replicated 0.3\,s Prometheus configuration consumed $108.23\pm1.75$\% CPU, with a mean run-level median fresh-measurement gap of $451.1\pm1.5$\,ms. SecBench therefore used 90.4\% less observer CPU while providing approximately 4.0 times higher effective sampling frequency. Even the hybrid SecBench configuration, which additionally monitored an 11-process host tree, achieved 130.3\,ms mean row spacing at $23.25\pm1.19$\% CPU, using 78.5\% less observer CPU than the Prometheus stack. Across the repeated experiments, these results demonstrate SecBench's superior resource efficiency and temporal resolution under the evaluated conditions.
 

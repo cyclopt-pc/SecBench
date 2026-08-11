@@ -45,6 +45,14 @@ try:
 except ImportError:
     Environment, FileSystemLoader = None, None
 
+
+class DockerUnavailableError(RuntimeError):
+    """Raised when a caller requests a Docker-backed SecBench mode without Docker."""
+
+
+class CgroupTelemetryError(RuntimeError):
+    """Raised when the host cannot provide the cgroup-v2 telemetry a mode promises."""
+
 def save_csv(metrics, path, append=False, start_idx=0):
     """Save the metrics dict to a flat CSV file (one row per sample). Supports light incremental append mode."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -175,12 +183,118 @@ class DockerManager:
             execution_environment (str): The execution environment for the Docker container.
               Defaults to 'docker'. Use 'docker-gvisor' for gVisor runtime.
         """
-        self.docker_client = docker.from_env()  # Uses specific variables to create the client
+        # Docker is optional for command, PID, and system monitoring.  Delay
+        # connecting to the daemon until a Docker-backed operation is requested.
+        self.docker_client = None
         self.root_folder_path = root_folder_path
         self.runtime = 'runsc' if execution_environment == 'docker-gvisor' else 'runc'
 
         self.cpu_limit = cpu_limit
         self.mem_limit = mem_limit
+
+    def _require_docker(self):
+        """Return a Docker client or raise a mode-specific, actionable error."""
+        if self.docker_client is not None:
+            return self.docker_client
+        if docker is None:
+            raise DockerUnavailableError(
+                "Docker-backed monitoring requires the 'docker' Python package. "
+                "Reinstall the SecBench dependencies and ensure Docker Engine is available."
+            )
+        try:
+            self.docker_client = docker.from_env()
+            self.docker_client.ping()
+        except Exception as exc:  # Docker SDK exposes several transport-specific errors.
+            self.docker_client = None
+            raise DockerUnavailableError(
+                "Docker-backed monitoring requires a reachable Docker Engine. "
+                "Start Docker and confirm that the current user can run 'docker ps'."
+            ) from exc
+        return self.docker_client
+
+    @staticmethod
+    def _container_host_pid(container):
+        """Return the host PID of a running container when Docker exposes one."""
+        try:
+            container.reload()
+        except Exception:
+            # A caller may supply a lightweight object in unit tests; attrs can
+            # still contain the last inspected state.
+            pass
+        return int(getattr(container, "attrs", {}).get("State", {}).get("Pid", 0) or 0)
+
+    def resolve_container_cgroup(self, container):
+        """Resolve and validate a container's cgroup-v2 directory.
+
+        Docker's cgroup path depends on the daemon, cgroup driver, and whether
+        Docker is rootful or rootless.  The container init process is the source
+        of truth: ``/proc/<pid>/cgroup`` gives its cgroup-v2-relative path.
+        Historical Docker paths remain fallbacks for stopped containers or
+        restricted proc mounts.
+        """
+        container_id = getattr(container, "id", str(container))
+        pid = self._container_host_pid(container)
+        candidates = []
+
+        if pid > 0:
+            try:
+                with open(f"/proc/{pid}/cgroup", encoding="utf-8") as cgroup_file:
+                    for line in cgroup_file:
+                        parts = line.rstrip("\n").split(":", 2)
+                        if len(parts) == 3 and parts[2]:
+                            candidates.append(
+                                os.path.join("/sys/fs/cgroup", parts[2].lstrip("/"))
+                            )
+            except OSError:
+                pass
+
+        candidates.extend([
+            f"/sys/fs/cgroup/system.slice/docker-{container_id}.scope",
+            f"/sys/fs/cgroup/docker/{container_id}",
+            f"/sys/fs/cgroup/system.slice/docker.service/docker-{container_id}.scope",
+        ])
+
+        required_files = ("cpu.stat", "memory.current", "memory.stat", "io.stat", "pids.current")
+        checked = []
+        for path in dict.fromkeys(candidates):
+            if not os.path.exists(path):
+                continue
+            missing = [name for name in required_files if not os.path.exists(os.path.join(path, name))]
+            checked.append((path, missing))
+            if not missing:
+                return path, {
+                    "status": "healthy",
+                    "cgroup_path": path,
+                    "container_pid": pid,
+                    "missing_files": [],
+                }
+
+        attempted = ", ".join(path for path, _ in checked) or ", ".join(candidates)
+        missing = sorted({name for _, names in checked for name in names})
+        detail = "no cgroup-v2 directory was found" if not checked else f"missing required files: {', '.join(missing)}"
+        raise CgroupTelemetryError(
+            f"Cannot collect cgroup-v2 telemetry for container {container_id}: {detail}. "
+            f"Attempted: {attempted}"
+        )
+
+    def _require_container_cgroup(self, container, previous_path=None):
+        """Reuse a known validated cgroup path or resolve a new one."""
+        if previous_path:
+            required_files = ("cpu.stat", "memory.current", "memory.stat", "io.stat", "pids.current")
+            missing = [name for name in required_files if not os.path.exists(os.path.join(previous_path, name))]
+            if not missing:
+                return previous_path, {
+                    "status": "healthy",
+                    "cgroup_path": previous_path,
+                    "container_pid": self._container_host_pid(container),
+                    "missing_files": [],
+                }
+            raise CgroupTelemetryError(
+                f"Cannot collect cgroup-v2 telemetry for container "
+                f"{getattr(container, 'id', container)}: missing required files: {', '.join(missing)}. "
+                f"Cgroup path: {previous_path}"
+            )
+        return self.resolve_container_cgroup(container)
 
     def set_container_limits(self, cpu_limit, mem_limit):
         """
@@ -247,7 +361,8 @@ class DockerManager:
 
         print(f"Building Docker image for experiment {experiment_id} ...")
 
-        image, build_logs = self.docker_client.images.build(
+        client = self._require_docker()
+        image, build_logs = client.images.build(
             path=self.root_folder_path,
             dockerfile=dockerfile_path,
             tag=f'raise-exp-{experiment_id}',
@@ -273,7 +388,7 @@ class DockerManager:
             image (docker.models.images.Image): The Docker image to be removed.
         """
 
-        self.docker_client.images.remove(image.id, force=force)
+        self._require_docker().images.remove(image.id, force=force)
 
 
 
@@ -326,22 +441,12 @@ class DockerManager:
         print(f"Collecting container metrics for container {container.name} via cgroups/proc...")
 
         container_id = container.id
-        try:
-            container.reload()
-            pid = container.attrs.get('State', {}).get('Pid', 0)
-        except Exception:
-            pid = 0
+        cgroup_path, collector_health = self.resolve_container_cgroup(container)
+        pid = collector_health["container_pid"]
 
         nano_cpus = container.attrs.get('HostConfig', {}).get('NanoCpus', 0)
         TOTAL_SYSTEM_CPUS = os.cpu_count() or 1
         ONLINE_CPUS = max(1, round(nano_cpus / 1e9)) if nano_cpus > 0 else TOTAL_SYSTEM_CPUS
-
-        possible_paths = [
-            f"/sys/fs/cgroup/system.slice/docker-{container_id}.scope",
-            f"/sys/fs/cgroup/docker/{container_id}",
-            f"/sys/fs/cgroup/system.slice/docker.service/docker-{container_id}.scope",
-        ]
-        cgroup_path = next((p for p in possible_paths if os.path.exists(p)), None)
 
         CLK_TCK = os.sysconf('SC_CLK_TCK') if hasattr(os, 'sysconf') else 100
         NS_PER_TICK = 1_000_000_000 / CLK_TCK
@@ -473,6 +578,7 @@ class DockerManager:
             return result
 
         metrics = self._init_container_metrics()
+        metrics["metadata"]["collector_health"] = collector_health
 
         streaming_mode = getattr(self, "streaming_mode", False)
         save_to_file = getattr(self, "save_to_file", save_to_file)
@@ -623,16 +729,10 @@ class DockerManager:
         if prev_state is None:
             prev_state = {}
 
-        container_id = getattr(container, "id", str(container))
-        cgroup_path = prev_state.get("cgroup_path")
-
-        if not cgroup_path:
-            possible_paths = [
-                f"/sys/fs/cgroup/system.slice/docker-{container_id}.scope",
-                f"/sys/fs/cgroup/docker/{container_id}",
-                f"/sys/fs/cgroup/system.slice/docker.service/docker-{container_id}.scope",
-            ]
-            cgroup_path = next((p for p in possible_paths if os.path.exists(p)), None)
+        cgroup_path, collector_health = self._require_container_cgroup(
+            container,
+            prev_state.get("cgroup_path"),
+        )
 
         # 1. Read CPU usage_usec, user_usec, system_usec
         cpu_ns = 0
@@ -759,6 +859,7 @@ class DockerManager:
 
         new_state = {
             "cgroup_path": cgroup_path,
+            "collector_health": collector_health,
             "cpu_ns": cpu_ns,
             "sys_ns": sys_ns,
             "online_cpus": ONLINE_CPUS
@@ -816,6 +917,8 @@ class DockerManager:
         if env_vars is None:
             env_vars = {}
 
+        client = self._require_docker()
+
         # Create the output folder if it doesn't exist
         os.makedirs(output_folder, exist_ok=True)
 
@@ -831,7 +934,7 @@ class DockerManager:
         print(f"Running container container_raise_{experiment_id} with {self.cpu_limit} CPUs" +
               f" and {self.mem_limit}b of RAM...")
 
-        container = self.docker_client.containers.run(
+        container = client.containers.run(
             image=image.id,
             name=f"container_raise_{experiment_id}",
             detach=True,
@@ -906,7 +1009,7 @@ class DockerManager:
     def get_container_metadata(self, container, timed_out=False):
         """Retrieves metadata information from a Docker container including logs and exit status."""
 
-        container_info = self.docker_client.api.inspect_container(container.id)
+        container_info = self._require_docker().api.inspect_container(container.id)
         oom_killed = container_info.get('State', {}).get('OOMKilled', False)
         exit_code = container_info.get('State', {}).get('ExitCode', 0)
 

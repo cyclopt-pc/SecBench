@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61.0.0"]
+requires = ["setuptools==69.5.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -13,16 +13,25 @@ authors = [
 license = { text = "GPL-3.0-only" }
 requires-python = ">=3.8"
 dependencies = [
-    "numpy",
-    "psutil",
-    "matplotlib",
-    "python-dotenv",
-    "pika",
-    "docker",
-    "jinja2",
-    "nvidia-ml-py",
+    "numpy==1.24.4",
+    "psutil==7.2.2",
+    "matplotlib==3.7.5",
+    "python-dotenv==1.0.1",
+    "pika==1.4.2",
+    "docker==7.2.0",
+    "jinja2==3.1.6",
+    "dash==4.0.0",
+    "plotly==6.6.0",
+    "nvidia-ml-py==13.610.43",
 ]
 
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["secbench*", "monitoring_gui*"]
+
+[tool.setuptools]
+license-files = ["Licence.txt", "NOTICE"]
+
+[tool.setuptools.package-data]
+"secbench.utils" = ["templates/*.j2"]
+"monitoring_gui" = ["config.json", ".env.example"]

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from secbench.secbench import SecBench
-from secbench.utils.docker_manager import save_csv
+from secbench.utils.docker_manager import CgroupTelemetryError, save_csv
 from monitoring_gui.data_manager import categorize_metrics
 
 
@@ -114,6 +114,10 @@ def test_container_tick_uses_cgroup_names_and_direct_swap(tmp_path, monkeypatch)
         return StringIO(files[path])
 
     monkeypatch.setattr("builtins.open", fake_open)
+    monkeypatch.setattr(
+        "secbench.utils.docker_manager.os.path.exists",
+        lambda path: path == cgroup_path or path in files,
+    )
     container = SimpleNamespace(
         id="abc",
         attrs={"HostConfig": {"NanoCpus": 0}},
@@ -137,6 +141,45 @@ def test_container_tick_uses_cgroup_names_and_direct_swap(tmp_path, monkeypatch)
     assert "num_fds" not in metrics
     assert "voluntary_ctx" not in metrics
     assert all(not key.startswith("container_") for key in metrics)
+
+
+def test_container_tick_resolves_rootless_cgroup_from_container_pid(tmp_path, monkeypatch):
+    benchmark = _secbench(tmp_path)
+    cgroup_path = "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/docker/abc"
+    required = ("cpu.stat", "memory.current", "memory.stat", "io.stat", "pids.current")
+    files = {
+        "/proc/321/cgroup": "0::/user.slice/user-1000.slice/user@1000.service/docker/abc\n",
+        f"{cgroup_path}/cpu.stat": "usage_usec 1\nuser_usec 1\nsystem_usec 0\n",
+        "/proc/stat": "cpu  1 0 1 8\n",
+        f"{cgroup_path}/memory.current": "10\n",
+        f"{cgroup_path}/memory.stat": "anon 8\nfile 2\n",
+        f"{cgroup_path}/memory.swap.current": "0\n",
+        f"{cgroup_path}/io.stat": "8:0 rbytes=0 wbytes=0 rios=0 wios=0\n",
+        f"{cgroup_path}/pids.current": "1\n",
+    }
+
+    monkeypatch.setattr("builtins.open", lambda path, *args, **kwargs: StringIO(files[path]))
+    monkeypatch.setattr(
+        "secbench.utils.docker_manager.os.path.exists",
+        lambda path: path == cgroup_path or path in {f"{cgroup_path}/{name}" for name in required},
+    )
+    container = SimpleNamespace(id="abc", attrs={"State": {"Pid": 321}, "HostConfig": {}})
+
+    metrics, state = benchmark.sample_container_tick(container)
+
+    assert state["cgroup_path"] == cgroup_path
+    assert state["collector_health"]["status"] == "healthy"
+    assert state["collector_health"]["container_pid"] == 321
+    assert metrics["memory_current"] == 10
+
+
+def test_container_tick_rejects_missing_cgroup_instead_of_returning_zeroes(tmp_path, monkeypatch):
+    benchmark = _secbench(tmp_path)
+    monkeypatch.setattr("secbench.utils.docker_manager.os.path.exists", lambda path: False)
+    container = SimpleNamespace(id="missing", attrs={"State": {"Pid": 0}, "HostConfig": {}})
+
+    with pytest.raises(CgroupTelemetryError, match="Cannot collect cgroup-v2 telemetry"):
+        benchmark.sample_container_tick(container)
 
 
 def test_secure_collector_uses_same_memory_definitions(tmp_path, monkeypatch):
@@ -167,6 +210,7 @@ def test_secure_collector_uses_same_memory_definitions(tmp_path, monkeypatch):
         f"{cgroup_path}/memory.swap.current": "25\n",
         f"{cgroup_path}/io.stat": "8:0 rbytes=10 wbytes=20 rios=1 wios=2\n",
         f"{cgroup_path}/pids.current": "4\n",
+        "/proc/123/cgroup": f"0::{cgroup_path[len('/sys/fs/cgroup') :]}\n",
         "/proc/123/net/dev": "",
     }
 
@@ -175,7 +219,10 @@ def test_secure_collector_uses_same_memory_definitions(tmp_path, monkeypatch):
         return StringIO(files[path])
 
     monkeypatch.setattr("builtins.open", fake_open)
-    monkeypatch.setattr("secbench.utils.docker_manager.os.path.exists", lambda path: path == cgroup_path)
+    monkeypatch.setattr(
+        "secbench.utils.docker_manager.os.path.exists",
+        lambda path: path == cgroup_path or path in files,
+    )
     monkeypatch.setattr("secbench.utils.docker_manager.time.sleep", lambda seconds: None)
 
     class FakeContainer:
@@ -214,6 +261,7 @@ def test_secure_collector_uses_same_memory_definitions(tmp_path, monkeypatch):
     assert len(streamed_chunks) == 1
     assert streamed_chunks[0]["container_cpu_stats"]["user_seconds"] == [0.0006]
     assert streamed_chunks[0]["container_cpu_stats"]["system_seconds"] == [0.0004]
+    assert metrics["metadata"]["collector_health"]["status"] == "healthy"
 
 
 def test_secure_csv_exports_cpu_user_and_system_seconds(tmp_path):

@@ -2,6 +2,7 @@ import pytest
 import sys
 import os
 import time
+import csv
 import subprocess
 import shutil
 import docker
@@ -58,8 +59,6 @@ class TestDockerOperations:
         cpu = container_metrics["container_cpu_stats"]
         assert "user_seconds" in cpu
         assert "system_seconds" in cpu
-        assert len(cpu["user_seconds"]) > 0
-        assert len(cpu["system_seconds"]) > 0
         memory = container_metrics["container_memory_stats"]
         assert "current" in memory
         assert "anon" in memory
@@ -68,6 +67,18 @@ class TestDockerOperations:
         assert "rss" not in memory
         assert "cache" not in memory
         assert "total" not in memory
+
+        # Periodic exports intentionally clear the in-memory buffer, so a
+        # short workload may return an empty final chunk. The persisted CSV is
+        # the complete container-telemetry result in save-to-file mode.
+        container_csv = Path(results_folder_path) / "container_metrics.csv"
+        assert container_csv.is_file()
+        with container_csv.open(newline="", encoding="utf-8") as csv_file:
+            rows = list(csv.DictReader(csv_file))
+        assert rows
+        assert rows[0]["container_cpu_user_seconds"] != ""
+        assert rows[0]["container_cpu_system_seconds"] != ""
+        assert rows[0]["container_memory_current"] != ""
         
         success, stats, meta = bm.load_docker_results(results_folder_path, analysis_id)
         assert success is True

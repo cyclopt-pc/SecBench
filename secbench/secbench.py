@@ -88,10 +88,9 @@ class SecBench(DockerManager):
             except pynvml.NVMLError:
                 pass
 
-        # Only initialize Docker functionality when running on host,
-        # not when inside the docker container.
-        if ishost:
-            super().__init__(root_folder_path, execution_environment, cpu_limit, mem_limit)
+        # Store Docker configuration without connecting to the daemon.  Host-only
+        # modes must work on systems where Docker is not installed or running.
+        super().__init__(root_folder_path, execution_environment, cpu_limit, mem_limit)
 
     def _init_shared_dict(self):
         # TODO: Remove unecessary values
@@ -275,6 +274,8 @@ class SecBench(DockerManager):
         if env_vars is None:
             env_vars = {}
 
+        client = self._require_docker()
+
         dockerfile_name = f'Dockerfile-{analysis_id}'
         rel_cwd = os.path.relpath(self.cwd, self.root_folder_path)
         dockerfile_paths_include = [
@@ -323,7 +324,7 @@ class SecBench(DockerManager):
                     self.remove_docker_container(container)
                 else:
                     container_name = f"container_raise_{analysis_id}"
-                    container_obj = self.docker_client.containers.get(container_name)
+                    container_obj = client.containers.get(container_name)
                     self.remove_docker_container(container_obj)
             except Exception:
                 pass  # Container doesn't exist or already removed
@@ -647,6 +648,12 @@ class SecBench(DockerManager):
         if duration is not None and duration <= 0:
             raise ValueError("duration must be greater than zero")
 
+        if containers:
+            client = self._require_docker() if any(isinstance(container, str) for container in containers) else None
+            for container in containers:
+                container_obj = client.containers.get(container) if isinstance(container, str) else container
+                self.resolve_container_cgroup(container_obj)
+
         self._setup_secbench()
         self._init_shared_dict()
 
@@ -716,10 +723,11 @@ class SecBench(DockerManager):
             return
 
         container_ids = []
+        client = self._require_docker() if any(isinstance(container, str) for container in containers) else None
         for container in containers:
             try:
                 container_obj = (
-                    self.docker_client.containers.get(container)
+                    client.containers.get(container)
                     if isinstance(container, str)
                     else container
                 )
@@ -879,10 +887,11 @@ class SecBench(DockerManager):
             target_containers = []
 
         container_objs = []
+        client = self._require_docker() if any(isinstance(container, str) for container in target_containers) else None
         for c_ref in target_containers:
             try:
                 if isinstance(c_ref, str):
-                    c_obj = self.docker_client.containers.get(c_ref)
+                    c_obj = client.containers.get(c_ref)
                 else:
                     c_obj = c_ref
                 container_objs.append(c_obj)

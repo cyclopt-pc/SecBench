@@ -12,25 +12,82 @@
 - Optional Docker and gVisor execution support.
 - Lightweight, low-overhead in-process telemetry collection.
 
-## Prerequisites & Optional Dependencies
+## Requirements by mode
 
-Depending on the chosen runtime mode, the following tools may be required:
-*   **Python:** Version 3.8 or higher.
-*   **Docker Engine:** Required for container-based isolation modes. [Install Docker](https://docs.docker.com/engine/install/)
-*   **gVisor (`runsc`):** Required for hardened user-space kernel sandbox execution. [Install gVisor](https://gvisor.dev/docs/user_guide/install/)
-*   **NVIDIA GPU:** PyNVML (`nvidia-ml-py`) is auto-detected to collect GPU metrics if NVIDIA drivers and hardware are present.
+The core library supports host command, PID, and system monitoring on Python 3.8+
+without Docker. Container and GUI features have additional requirements:
+
+| Mode | Required software and host assumptions |
+|---|---|
+| Host command, PID, or system monitoring | Python 3.8+ and the core package. |
+| Docker container or hybrid monitoring | Linux host with cgroup v2 mounted at `/sys/fs/cgroup`, Docker Engine, and permission to access its socket. |
+| gVisor execution | The Docker requirements plus `runsc` registered as a Docker runtime. |
+| GPU telemetry | NVIDIA hardware, a compatible driver/NVML installation, and `nvidia-ml-py` (installed with the core package). GPU fields are omitted when unavailable. |
+| Live GUI | An AMQP broker is required only when live streaming is enabled. |
+| Node.js scripts | A supported `node` and `npm` installation. |
+| R scripts | A supported `Rscript` installation and the script's `renv.lock` dependencies. |
 
 ## Installation
 
-To install SecBench for use in your own projects, clone the repository and install it via pip:
+Start from a clean virtual environment and install SecBench with all of its
+Python dependencies:
 
 ```bash
 git clone https://github.com/Eleftherk/SecBench.git
 cd SecBench
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
 pip install -e .
 ```
 
-This will automatically install all necessary dependencies (including `numpy`, `psutil`, `docker`, etc.) and make the `secbench` module available globally.
+This single command installs the monitoring, Docker/Jinja, and Dash/Plotly
+dependencies. Installing the Docker Python package does not start or contact
+Docker Engine: SecBench connects to Docker only when a Docker-backed mode is
+requested.
+
+### Docker, cgroup v2, and gVisor setup
+
+Container telemetry reads host cgroup-v2 files directly; it does not use
+Docker's stats API. Confirm the required host setup before selecting a
+container mode:
+
+```bash
+docker ps
+test -f /sys/fs/cgroup/cgroup.controllers && cat /sys/fs/cgroup/cgroup.controllers
+docker info --format '{{json .Runtimes}}'
+```
+
+For a rootful Docker installation, add the intended user to the Docker group
+and sign in again before running the first command:
+
+```bash
+sudo usermod -aG docker "$USER"
+```
+
+Rootless Docker can work when cgroup v2 is enabled and the user has permission
+to read the container cgroup hierarchy. SecBench resolves the hierarchy through
+the container init PID, so systemd, cgroupfs, and rootless layouts need not use
+one fixed Docker path. It reports an error instead of emitting zero container
+metrics when the required cgroup files are unavailable.
+
+For gVisor, install `runsc`, register it with Docker, then restart Docker. A
+typical `/etc/docker/daemon.json` entry is:
+
+```json
+{
+  "runtimes": {
+    "runsc": {
+      "path": "/usr/local/bin/runsc"
+    }
+  }
+}
+```
+
+Verify that `docker info --format '{{json .Runtimes}}'` lists `runsc` before
+using `execution_environment="docker-gvisor"`. Standard Docker (`runc`) and
+gVisor (`runsc`) are different isolation modes; use gVisor for the hardened
+sandbox path.
 
 ## Configuration & AMQP Broker Setup
 
@@ -41,9 +98,19 @@ To stream telemetry in real time, `SecBench` uses the Advanced Message Queuing P
    ```env
    AMQP_URL=amqps://your-instance-url/vhost
    QUEUE_NAME=secbench-telemetry
-   UPDATE_INTERVAL=0.1
+   UPDATE_INTERVAL=5
    ```
-   *Note: `UPDATE_INTERVAL` controls the frequency at which live metrics are flushed to the AMQP broker.*
+   `UPDATE_INTERVAL` is the integer number of seconds between CSV/AMQP
+   flushes. It is separate from the constructor's floating-point `interval`,
+   which controls metric sampling.
+
+AMQP is optional. Set `streaming_mode=False` to collect local files only; in
+that mode `AMQP_URL` and `QUEUE_NAME` are not required. For a local broker, a
+minimal RabbitMQ container can be started with:
+
+```bash
+docker run --rm -p 5672:5672 rabbitmq:3
+```
 
 ---
 
@@ -56,28 +123,34 @@ from secbench import SecBench
 
 bm = SecBench(
     interval=0.1,
-    cwd=None,
-    ishost=False,
-    save_to_file=False,
+    cwd=".",
+    ishost=True,
+    execution_environment="host",
+    root_folder_path=".",
+    process_timeout=3600,
+    process_warning_timeout=1200,
+    cpu_limit=4,
+    mem_limit="8g",
+    exclude_non_aggregated=False,
+    save_to_file=True,
     streaming_mode=False,
-    log_folder="results",
-    amqp_url=None,
-    queue_name=None,
-    container_runtime="runc"
 )
 ```
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `interval` | `float` | `0.1` | Sampling interval in seconds (minimum `0.01`s for sub-second precision). |
-| `cwd` | `str` | `None` | The working directory from which commands/scripts are executed. |
-| `ishost` | `bool` | `False` | Whether to monitor system-wide host metrics (CPU, RAM, network, I/O). |
-| `save_to_file` | `bool` | `False` | Automatically writes steady-state telemetry to a local CSV file. |
+| `interval` | `float` | `0.1` | Requested delay in seconds between metric-collection iterations. Collection time contributes to the achieved spacing. |
+| `cwd` | `str` | `"."` | Working directory for workload execution and the local `results/` directory. |
+| `ishost` | `bool` | `True` | Identifies a host-side instance. SecBench sets this to `False` for its inner secure-container runner. |
+| `execution_environment` | `str` | `"host"` | Execution mode: `"host"`, `"docker"`, or `"docker-gvisor"`. The last selects the `runsc` runtime. |
+| `root_folder_path` | `str` | `"."` | Docker build-context root; files copied into generated images must be inside it. |
+| `process_timeout` | `int` | `3600` | Maximum launched-workload execution time in seconds. |
+| `process_warning_timeout` | `int` | `1200` | Seconds before SecBench emits the long-running-process warning. |
+| `cpu_limit` | `int` or `float` | `4` | CPU quota requested for a SecBench-launched container. |
+| `mem_limit` | `str` | `"8g"` | Memory limit requested for a SecBench-launched container. |
+| `exclude_non_aggregated` | `bool` | `False` | Omits per-process identity fields that cannot be meaningfully combined across a process tree. |
+| `save_to_file` | `bool` | `True` | Writes collected telemetry to local CSV files. |
 | `streaming_mode` | `bool` | `False` | Enables outbound push streaming of metrics to the AMQP broker. |
-| `log_folder` | `str` | `"results"` | Directory path where local CSV/JSON logs are written. |
-| `amqp_url` | `str` | `None` | Connection string for the AMQP broker (overrides environment settings). |
-| `queue_name` | `str` | `None` | Dedicated queue name for telemetry publishing (overrides environment). |
-| `container_runtime`| `str` | `"runc"` | Set container sandbox level: `"runc"` (standard Docker) or `"runsc"` (gVisor). |
 
 ---
 
@@ -96,21 +169,32 @@ print(f"Exit status: {results['exit_status']}")
 
 ### 2. Benchmark a script locally (Python/Node.js/R)
 ```python
+from secbench import SecBench
+
+bm = SecBench(interval=0.1, cwd="example_1/app")
 results = bm.benchmark_script(
     language="python",
-    main_script="examples/my_script.py",
-    requirements_file="examples/requirements.txt",
+    main_script="main.py",
+    requirements_file="requirements.txt",
 )
 ```
 
 ### 3. Run a script inside an isolated Docker / gVisor container
 ```python
-results = bm.benchmark_script_docker(
+from secbench import SecBench
+
+bm = SecBench(
+    interval=0.1,
+    cwd="example_1/app",
+    execution_environment="docker-gvisor",
+    root_folder_path=".",
+)
+run_success, dockerfile_path, results_folder_path, container_logs, container_metrics = bm.benchmark_script_docker(
     analysis_id="exp-1",
     language="python",
-    language_version="3.9",
+    language_version="3.9-slim",
     main_script="main.py",
-    requirements_file="requirements.txt"
+    requirements_file="requirements.txt",
 )
 ```
 
@@ -173,9 +257,28 @@ When the package runs inside a Docker container, `secbench/secbench.py` expects 
 - `QUEUE_NAME` (optional)
 
 In that mode, the tool benchmarks the configured script, then writes:
-- `result-<analysis_id>.json`
-- `statistics-<analysis_id>.json`
-- `metadata-<analysis_id>.json`
+
+- `results-<analysis_id>/live_metrics.csv`: process-tree and system telemetry collected by the inner SecBench instance.
+- `results-<analysis_id>/container_metrics.csv`: cgroup-v2 telemetry collected independently by the host-side container collector.
+- `results-<analysis_id>/statistics-<analysis_id>.json`: processed time series and numerical summaries, with the inner raw measurements included under `raw`.
+- `results-<analysis_id>/metadata-<analysis_id>.json`: workload PID, start/end timestamps, exit status, stdout/stderr, and termination flags.
+
+The two CSV files are created when `save_to_file=True`, which is the default.
+Because container samples are flushed periodically, the `container_metrics`
+value returned by `benchmark_script_docker()` contains only the final unflushed
+chunk and may be empty. In file-saving mode, `container_metrics.csv` is the
+complete container time series.
+
+## Troubleshooting
+
+| Symptom | Check and resolution |
+|---|---|
+| `Docker-backed monitoring requires a reachable Docker Engine` | Run `docker ps`. Start Docker or fix socket permissions before using Docker, hybrid, or gVisor modes. Host-only modes do not require Docker. |
+| `Cannot collect cgroup-v2 telemetry` | Confirm cgroup v2 with `test -f /sys/fs/cgroup/cgroup.controllers`; ensure the Docker user can read the container cgroup files. This is especially important with rootless Docker or a restricted host mount. |
+| `unknown or invalid runtime name: runsc` | Install/register `runsc`, restart Docker, and verify `docker info --format '{{json .Runtimes}}'`. |
+| AMQP connection or queue error | Check `AMQP_URL` and `QUEUE_NAME` in `secbench/.env`, verify the broker is reachable, or set `streaming_mode=False` for local-only collection. |
+| GPU fields are absent | Check `nvidia-smi`; SecBench omits GPU fields when NVML, drivers, or NVIDIA hardware are unavailable. |
+| Node.js or R script fails before monitoring | Confirm `node --version` / `npm --version` or `Rscript --version`, then install the script dependencies. |
 
 ---
 
@@ -183,8 +286,12 @@ In that mode, the tool benchmarks the configured script, then writes:
 
 `SecBench` yields structured telemetry outputs.
 
-### Local CSV Telemetry (`live_metrics.csv`)
-If `save_to_file=True`, the telemetry engine saves periodic snapshots:
+### CSV telemetry
+
+When `save_to_file=True`, command, PID, system, and hybrid monitoring append
+flattened samples to `<cwd>/results/live_metrics.csv`. Hybrid rows include the
+separate `container_metrics_*` and compatible `aggregated_metrics_*` columns.
+For example:
 ```csv
 sample_milliseconds,cpu_percentages,memory_values_rss,memory_values_pss,container_metrics_memory_current,container_metrics_memory_anon,aggregated_metrics_memory_total_estimate
 1722880000100,2.4,104857600,94371840,209715200,157286400,304087040
@@ -209,17 +316,26 @@ sections. In the AMQP/GUI CSV, the secure CPU-time fields flatten to
 `container_cpu_stats_user_seconds` and
 `container_cpu_stats_system_seconds`.
 
-### JSON Summary Result (`result-<analysis_id>.json`)
-```json
-{
-  "exit_status": 0,
-  "execution_time_seconds": 12.34,
-  "cpu_peak": 45.2,
-  "ram_peak_mb": 376.83,
-  "warnings": [],
-  "telemetry_samples": 120
-}
-```
+Secure Docker/gVisor execution additionally writes `container_metrics.csv` in
+its `results-<analysis_id>/` directory. Its fields use the standalone
+`container_*` names shown above. The inner process/system collector writes
+`live_metrics.csv` in the same directory.
+
+When live AMQP messages are consumed by the GUI, it writes one flattened file
+per queue as `monitoring_gui/results/<queue_name>.csv`. These GUI files are
+consumer-side copies and are separate from SecBench's local CSV files.
+
+### Secure-execution JSON files
+
+Successful secure Docker/gVisor execution writes two JSON documents based on
+the collected inner-process data:
+
+| File | Actual top-level contents |
+|---|---|
+| `statistics-<analysis_id>.json` | `timeseries` (timestamps, normalized CPU, RSS and USS), `numericals` (execution time and CPU, memory, and I/O summaries), `metadata`, and `raw` telemetry. |
+| `metadata-<analysis_id>.json` | `target_process_pid`, `execution_start`, `execution_end`, `exit_status`, `std_out`, `err_out`, `terminated`, and `skip_benchmarking`. |
+
+No `result-<analysis_id>.json` file is produced.
 
 ---
 
@@ -228,10 +344,9 @@ sections. In the AMQP/GUI CSV, the secure CPU-time fields flatten to
 `SecBench` features an interactive Web GUI built with Dash and Plotly to visualize AMQP metrics streams in real time.
 
 ### Launching the Dashboard:
-1. Navigate to the GUI folder and install UI-specific requirements:
+1. After installing SecBench from the repository root, enter the GUI folder:
    ```bash
    cd monitoring_gui
-   pip install -r requirements.txt
    ```
 2. Configure `monitoring_gui/.env` with your `AMQP_URL` and `QUEUE_NAME` (matching the benchmark settings).
 3. Start the dashboard server:
@@ -268,3 +383,17 @@ To reproduce the examples presented in the SoftwareX manuscript, navigate to the
    The replicate runner creates the complete six-run canonical dataset. See
    `observer_effect_validation/README.md` for A/B roles, validation, and the
    legacy exploratory scripts that must not feed the manuscript.
+
+## License
+
+SecBench is distributed under the GNU General Public License v3.0 only
+(`GPL-3.0-only`). The full license text is in the SoftwareX-compatible
+[Licence.txt](Licence.txt) file.
+
+## Citation
+
+Until an immutable release or DOI is created, cite the exact commit used for
+your work and include the project name, version, and repository URL. A
+machine-readable [CITATION.cff](CITATION.cff) file is included for citation
+tools. The final research release should be tagged before manuscript
+submission.
