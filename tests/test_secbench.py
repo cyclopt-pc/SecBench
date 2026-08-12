@@ -106,7 +106,7 @@ class TestBenchmarkCommand:
         assert "WORKER:" in results["std_out"]
         assert "DONE" in results["std_out"]
 
-    def test_timeout_kills_process(self, secbench_env, workloads_dir):
+    def test_timeout_kills_process(self, secbench_env, workloads_dir, capsys):
         tmp_path = secbench_env["tmp_path"]
         bm = SecBench(interval=0.05, save_to_file=False, process_timeout=1, process_warning_timeout=1, cwd=str(tmp_path))
         script_path = workloads_dir / "wait_forever.py"
@@ -114,6 +114,37 @@ class TestBenchmarkCommand:
         results = bm.benchmark_command(f"{sys.executable} {script_path}")
         assert results["exit_status"] == -1
         assert results["terminated"] is True
+        assert "Timed-out process tree termination: graceful" in capsys.readouterr().out
+
+    def test_timeout_kills_launched_process_tree(self, secbench_env, workloads_dir, capsys):
+        tmp_path = secbench_env["tmp_path"]
+        pid_file = tmp_path / "process_tree_pids.txt"
+        bm = SecBench(
+            interval=0.05,
+            save_to_file=False,
+            process_timeout=1,
+            process_warning_timeout=10,
+            cwd=str(tmp_path),
+        )
+        script_path = workloads_dir / "spawn_child_forever.py"
+
+        results = bm.benchmark_command(
+            f"{sys.executable} {script_path}",
+            env_vars={"SECBENCH_TEST_PID_FILE": str(pid_file)},
+        )
+
+        assert results["exit_status"] == -1
+        assert results["terminated"] is True
+        assert "Timed-out process tree termination: forced" in capsys.readouterr().out
+        assert pid_file.is_file()
+        tree_pids = [int(value) for value in pid_file.read_text().split(",")]
+        assert len(tree_pids) == 3
+        for pid in tree_pids:
+            try:
+                process = psutil.Process(pid)
+                assert not process.is_running() or process.status() == psutil.STATUS_ZOMBIE
+            except psutil.NoSuchProcess:
+                pass
 
     def test_nonexistent_command(self, secbench_env):
         tmp_path = secbench_env["tmp_path"]

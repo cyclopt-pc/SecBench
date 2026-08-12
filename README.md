@@ -361,6 +361,10 @@ No `result-<analysis_id>.json` file is produced.
 
 To reproduce the examples presented in the SoftwareX manuscript, navigate to the respective example directories and execute the relevant scripts:
 
+The two example scripts enable live streaming and therefore require the
+documented AMQP configuration. For local-file-only reproduction without AMQP,
+set `streaming_mode=False` in the selected example script.
+
 1. **Secure Sandboxed Execution (Example 1):**
    ```bash
    cd example_1

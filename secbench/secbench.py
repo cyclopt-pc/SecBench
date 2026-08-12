@@ -463,20 +463,25 @@ class SecBench(DockerManager):
         # Wait for the target process to finish
         try:
             outdata, errdata = master_process.communicate(timeout=self.process_timeout)
-        except Exception as e:
-            # Raise non-timeout errors
-            if e.__class__.__name__ != 'TimeoutExpired':
-                raise
+        except subprocess.TimeoutExpired as timeout_error:
+            termination_mode = self._terminate_process_tree(master_process)
+            try:
+                outdata, errdata = master_process.communicate(timeout=1)
+            except (subprocess.TimeoutExpired, ValueError):
+                outdata = timeout_error.output or b''
+                errdata = timeout_error.stderr or b''
 
-            # TODO: This should catch other exceptions too.
-            # Monitored process exceptions are caught by communicate().
-
+            outdata = self._decode_subprocess_output(outdata)
+            errdata = self._decode_subprocess_output(errdata)
             self.shared_process_dict['execution_end'] = current_milli_time()
             self.shared_process_dict['exit_status'] = -1
             self.shared_process_dict['terminated'] = True
+            self.shared_process_dict['std_out'] = outdata
+            self.shared_process_dict['err_out'] = errdata
+            print(f"Timed-out process tree termination: {termination_mode}")
         else:
-            outdata = outdata.decode(sys.stdout.encoding)
-            errdata = errdata.decode(sys.stderr.encoding)
+            outdata = self._decode_subprocess_output(outdata)
+            errdata = self._decode_subprocess_output(errdata)
             exit_status = master_process.wait()
 
             self.shared_process_dict['execution_end'] = current_milli_time()
@@ -499,6 +504,58 @@ class SecBench(DockerManager):
         print("Monitoring processes finished")
 
         return self.get_raw_results()
+
+    @staticmethod
+    def _decode_subprocess_output(data):
+        """Decode captured subprocess output while preserving text inputs."""
+        if data is None:
+            return ''
+        if isinstance(data, bytes):
+            return data.decode(sys.stdout.encoding or 'utf-8', errors='replace')
+        return data
+
+    @staticmethod
+    def _terminate_process_tree(master_process, grace_period=5.0):
+        """Terminate a SecBench-launched process tree and reap its root."""
+        try:
+            root = psutil.Process(master_process.pid)
+        except psutil.NoSuchProcess:
+            root = None
+            descendants = []
+        else:
+            try:
+                descendants = root.children(recursive=True)
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                descendants = []
+
+        processes = descendants + ([root] if root is not None else [])
+        for process in processes:
+            try:
+                process.terminate()
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                pass
+
+        _, alive = psutil.wait_procs(processes, timeout=grace_period)
+        forced = bool(alive)
+        for process in alive:
+            try:
+                process.kill()
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                pass
+        if alive:
+            psutil.wait_procs(alive, timeout=grace_period)
+
+        try:
+            master_process.wait(timeout=grace_period)
+        except (psutil.NoSuchProcess, psutil.TimeoutExpired, subprocess.TimeoutExpired):
+            try:
+                master_process.kill()
+                master_process.wait(timeout=grace_period)
+                forced = True
+            except (psutil.NoSuchProcess, psutil.TimeoutExpired, subprocess.TimeoutExpired):
+                forced = True
+
+        return "forced" if forced else "graceful"
 
     def benchmark_pids(self, pids):
         """

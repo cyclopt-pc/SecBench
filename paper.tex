@@ -484,34 +484,34 @@ bm.benchmark_hybrid(
 
 \item Impact\\
 
-The impact of \textit{SecBench} is multifaceted, addressing critical gaps in secure workload execution and high-resolution telemetry extraction by unifying these capabilities into a single suite. The framework has already been successfully integrated into production environments, large-scale European research infrastructures, and advanced cybersecurity studies.
+The impact of \textit{SecBench} comes from combining secure workload execution with high-resolution resource monitoring in a single tool. These capabilities have already supported the RAISE research infrastructure and the performance testing of ECO-READY, and they are now being used in ongoing cybersecurity experiments.
 
 \begin{enumerate}
     \vspace{\baselineskip}
 
-    \item Production Deployment in RAISE Infrastructure
+    \item Secure Execution within the RAISE Infrastructure
     \vspace{\baselineskip}
 
-    The secure gVisor execution engine of \textit{SecBench} is currently deployed in production within the RAISE research infrastructure, a major initiative funded by the European Union’s Horizon Europe program (Grant Agreement No. 101058479) \cite{raise_project_2023}. RAISE aims to shift the European scientific paradigm from "open data" to "data open for processing." It tackles data privacy and intellectual property challenges by bringing analytical algorithms directly to the datasets, rather than forcing researchers to download sensitive information. Within this ecosystem, \textit{SecBench} acts as the critical security execution and profiling gatekeeper, safely testing and benchmarking untrusted, user-submitted scripts before they are permitted to run against the actual sensitive datasets.
+    The development of \textit{SecBench} began within RAISE, a European research infrastructure funded by Horizon Europe (Grant Agreement No. 101058479). RAISE aims to move from ``open data'' to ``data open for processing'' by bringing analytical algorithms directly to distributed datasets rather than requiring researchers to download the data. As part of this infrastructure, we integrated the gVisor-backed execution and profiling capabilities of \textit{SecBench} to support the isolated execution and monitoring of user-submitted scripts. The wider RAISE platform and its production deployment are documented in the project's final report and public deliverables \cite{raise_cordis_reporting_2026,raise_cordis_results_2026}.
     \vspace{\baselineskip}
 
-    \item Malware Behavioral Profiling \& Dataset Generation
+    \item Ongoing Malware and Benignware Profiling
     \vspace{\baselineskip}
 
-    \textit{SecBench} is actively utilized for the dynamic execution and profiling of both malware and benignware. By safely detonating suspicious binaries inside the isolated \texttt{runsc} sandboxes, researchers use the framework to construct massive behavioral datasets. Consisting of high-frequency runtime resource metrics (e.g., CPU, memory limits, context switches), this out-of-band telemetry is subsequently used to train machine learning classifiers for real-time malware detection on production systems.
+    We also use \textit{SecBench} for the dynamic execution and profiling of malware and benignware. Suspicious binaries can be executed inside isolated \texttt{runsc} sandboxes while the framework records their high-frequency resource behavior. We are currently using this telemetry to construct behavioral datasets and investigate its use in malware classification. This work is still in progress, and no dataset or classifier validation from these experiments has yet been published.
 
     \vspace{\baselineskip}
 
     \item Infrastructure Performance \& Capacity Testing
     \vspace{\baselineskip}
 
-    The framework has been extensively deployed for infrastructure performance and stress testing, notably within the ECO-READY project, an EU Horizon Europe initiative (Grant Agreement No. 101084201) \cite{ecoready_project_2023} dedicated to safeguarding Europe’s food security against climate change. In combination with K6, a distributed load-testing tool, \textit{SecBench} was utilized to monitor a complex cloud infrastructure spanning multiple virtual machines and containers. It successfully captured system-wide telemetry under heavy synthetic load, enabling engineers to identify architectural bottlenecks and determine the maximum concurrent user capacity of the platform.
+    We used \textit{SecBench} for infrastructure performance testing during our work on ECO-READY, a Horizon Europe project (Grant Agreement No. 101084201) that aims to strengthen the resilience of Europe's food system to climate change \cite{ecoready_cordis_2026}. Together with K6, \textit{SecBench} monitored the platform and its AI assistant across several virtual machines and containers under synthetic load. This allowed us to examine resource use, system capacity, and possible bottlenecks. Unlike its role in RAISE, \textit{SecBench} was used here as an external testing tool and was not integrated into the ECO-READY platform.
 \vspace{\baselineskip}
 
     \item User Workflow Improvement \& Open Science
     \vspace{\baselineskip}
 
-    Beyond infrastructure deployments, \textit{SecBench} significantly improves the daily practice of individual computational researchers. By entirely eliminating the friction of configuring external time-series databases, the tool natively exports structured CSV files and JSON metadata.
+    Beyond these projects, \textit{SecBench} can simplify performance analysis for individual researchers through its straightforward setup and minimal Python API. It stores measurements in structured CSV files with accompanying JSON metadata, so local experiments do not require an external time-series database. When live or remote monitoring is needed, the same measurements can be streamed through AMQP and viewed in the dashboard.
 \end{enumerate}
 
 
@@ -523,7 +523,7 @@ This paper presented \textit{SecBench}, an open-source framework that unifies hi
 
     On the evaluated host and four-container workload, SecBench's 0.1\,s configuration achieved 111.7\,ms mean row spacing while consuming $10.43\pm0.91$\% observer CPU. The replicated 0.3\,s Prometheus configuration consumed $108.23\pm1.75$\% CPU, with a mean run-level median fresh-measurement gap of $451.1\pm1.5$\,ms. SecBench therefore used 90.4\% less observer CPU while providing approximately 4.0 times higher effective sampling frequency. Even the hybrid SecBench configuration, which additionally monitored an 11-process host tree, achieved 130.3\,ms mean row spacing at $23.25\pm1.19$\% CPU, using 78.5\% less observer CPU than the Prometheus stack. Across the repeated experiments, these results demonstrate SecBench's superior resource efficiency and temporal resolution under the evaluated conditions.
 
-    The practical utility of the framework has been demonstrated through its use within the RAISE infrastructure, its application in dynamic malware behavioral profiling, and its use in stress-testing the ECO-READY infrastructure. These applications establish its operational relevance alongside the monitoring efficiency demonstrated by the observer-effect experiments.
+    The practical value of \textit{SecBench} extends beyond the experiments presented in this paper. Its secure-execution functionality has been integrated into RAISE, while its monitoring capabilities have been used to evaluate the ECO-READY platform and its AI assistant. We are also applying the framework in ongoing malware and benignware profiling research. These uses show how the same tool can support secure execution, infrastructure testing, and cybersecurity research.
 
     For future work, we plan to extend \textit{SecBench} beyond its current Linux-focused implementation by supporting additional operating systems through their corresponding process and resource-monitoring interfaces. We also plan to capture lower-level kernel events by leveraging eBPF technology and to integrate dedicated time-series database support for the persistence and querying of large, multi-experiment datasets. Ultimately, we envision incorporating the framework into automated machine learning or AI-agent pipelines, utilizing its high-resolution telemetry for the autonomous identification and remediation of malware anomalies and performance bottlenecks.
 
@@ -559,11 +559,14 @@ Google LLC, gVisor: Application Kernel for Containers, 2020. \url{https://gvisor
 \bibitem{merkel2014docker}
 D. Merkel, Docker: lightweight linux containers for consistent execution and deployment, Linux Journal 2014 (239) (2014) 2.
 
-\bibitem{raise_project_2023}
-RAISE Project Consortium, RAISE: Research Analytics and Infrastructure Service for Real-Time Data Processing, 2023. \url{https://raise-science.eu/}
+\bibitem{raise_cordis_reporting_2026}
+European Commission, CORDIS periodic reporting for RAISE (Grant Agreement No. 101058479), 2026. \url{https://cordis.europa.eu/project/id/101058479/reporting}
 
-\bibitem{ecoready_project_2023}
-ECO-READY Project Consortium, ECO-READY: Ecological Resilience and Sustainable Food Systems, 2023. \url{https://eco-ready.eu/}
+\bibitem{raise_cordis_results_2026}
+European Commission, CORDIS public results and deliverables for RAISE (Grant Agreement No. 101058479), 2026. \url{https://cordis.europa.eu/project/id/101058479/results}
+
+\bibitem{ecoready_cordis_2026}
+European Commission, CORDIS project fact sheet for ECO-READY (Grant Agreement No. 101084201), 2026. \url{https://cordis.europa.eu/project/id/101084201}
 
 \bibitem{prometheus2020monitoring}
 Cloud Native Computing Foundation, Prometheus: An open-source monitoring system and time series database, 2020. \url{https://prometheus.io/}
