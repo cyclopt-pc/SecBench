@@ -24,7 +24,7 @@ PID, and observer B is passed only the SecBench A parent PID.
 
 Every result directory contains:
 
-- `results/live_metrics.csv`: raw telemetry;
+- `results-<analysis_id>/live_metrics-<analysis_id>.csv`: raw telemetry for newly generated runs;
 - `experiment_metadata.json`: code, host, Docker, image, sampling, and
   replicate metadata;
 - `result_validation.json`: sample counts and the steady-state CPU/RAM mean.

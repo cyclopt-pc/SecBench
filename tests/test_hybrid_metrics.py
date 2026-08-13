@@ -294,6 +294,33 @@ def test_secure_csv_exports_cpu_user_and_system_seconds(tmp_path):
     assert float(row["container_cpu_system_seconds"]) == 0.0004
 
 
+def test_secure_csv_tolerates_block_device_series_that_appear_late(tmp_path):
+    csv_path = tmp_path / "container_metrics.csv"
+    metrics = {
+        "timestamps_s": [0.1, 0.2],
+        "sample_milliseconds": [100, 200],
+        "container_cpu_stats": {},
+        "container_memory_stats": {},
+        "container_io_stats": {
+            "read_bytes": {"8:0": [4096]},
+            "write_bytes": {"8:0": [0, 1024]},
+            "read_ops": {"8:0": [1]},
+            "write_ops": {},
+        },
+        "container_network_stats": {},
+        "container_pids_stats": {"current": [1, 1]},
+    }
+
+    save_csv(metrics, str(csv_path))
+
+    with csv_path.open(newline="", encoding="utf-8") as csv_file:
+        rows = list(csv.DictReader(csv_file))
+    assert len(rows) == 2
+    assert rows[0]["container_blk_read_bytes"] == "4096"
+    assert rows[1]["container_blk_read_bytes"] == "0"
+    assert rows[1]["container_blk_write_bytes"] == "1024"
+
+
 def test_hybrid_dicts_round_trip_through_live_csv(tmp_path):
     benchmark = _secbench(tmp_path)
     benchmark._configure_analysis("hybrid_round_trip")

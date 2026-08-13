@@ -133,6 +133,105 @@ class SecBench(DockerManager):
                 + ", ".join(existing)
             )
 
+    def _docker_workspace(self):
+        """Return the current workspace relative to the Docker build context."""
+        root = os.path.realpath(self.root_folder_path)
+        workspace = os.path.realpath(self.cwd)
+        try:
+            inside_root = os.path.commonpath([root, workspace]) == root
+        except ValueError:
+            inside_root = False
+        if not inside_root:
+            raise ValueError(
+                "cwd must be inside root_folder_path for container execution"
+            )
+        return (
+            os.path.relpath(workspace, root),
+            os.path.basename(os.path.normpath(workspace)),
+        )
+
+    def _validate_setup_script(self, setup_script):
+        """Validate and normalize an optional setup file inside the workspace."""
+        if setup_script is None:
+            return None
+        setup_script = os.fspath(setup_script)
+        if os.path.isabs(setup_script):
+            raise ValueError("setup_script must be relative to cwd")
+
+        workspace = os.path.realpath(self.cwd)
+        setup_path = os.path.realpath(os.path.join(workspace, setup_script))
+        try:
+            inside_workspace = os.path.commonpath([workspace, setup_path]) == workspace
+        except ValueError:
+            inside_workspace = False
+        if not inside_workspace:
+            raise ValueError("setup_script must be inside cwd")
+        if not os.path.isfile(setup_path):
+            raise ValueError(f"setup_script does not exist or is not a file: {setup_script}")
+
+        relative_path = os.path.relpath(setup_path, workspace)
+        if not re.fullmatch(r"[A-Za-z0-9_./ -]+", relative_path):
+            raise ValueError(
+                "setup_script contains unsupported path characters"
+            )
+        return relative_path.replace(os.sep, "/")
+
+    def _docker_runtime_environment(self, env_vars, benchmark_mode, command=None):
+        """Combine workload variables with SecBench-controlled runtime values."""
+        runtime_env = dict(env_vars or {})
+        runtime_env['SAVE_TO_FILE'] = '1' if self.save_to_file else '0'
+        runtime_env['STREAMING_MODE'] = '1' if self.streaming_mode else '0'
+        runtime_env['BENCHMARK_MODE'] = benchmark_mode
+        if command is not None:
+            runtime_env['BENCHMARK_COMMAND'] = command
+        if self.streaming_mode:
+            amqp_url = os.environ.get('AMQP_URL', '')
+            queue_name = os.environ.get('QUEUE_NAME', '')
+            if amqp_url and queue_name:
+                runtime_env['AMQP_URL'] = amqp_url
+                runtime_env['QUEUE_NAME'] = queue_name
+        return runtime_env
+
+    def _run_docker_benchmark(self, analysis_id, dockerfile_path,
+                              results_folder_path, env_vars):
+        """Run and clean up a prepared script or command benchmark image."""
+        client = self._require_docker()
+        image = self.build_docker_image(analysis_id, dockerfile_path)
+        run_success, container, container_logs, container_metrics = (
+            False, None, None, None
+        )
+        try:
+            run_success, container, container_logs, container_metrics = (
+                self.run_docker_container(
+                    image,
+                    results_folder_path,
+                    analysis_id,
+                    self.process_timeout,
+                    env_vars,
+                )
+            )
+        except Exception as exc:  # pylint: disable=broad-except
+            print(f"Docker container operation failed: {str(exc)}")
+        finally:
+            try:
+                if container is not None:
+                    self.remove_docker_container(container)
+                else:
+                    container_name = f"secbench-{analysis_id}"
+                    container_obj = client.containers.get(container_name)
+                    self.remove_docker_container(container_obj)
+            except Exception:  # pylint: disable=broad-except
+                pass
+            self.remove_docker_image(image)
+
+        return (
+            run_success,
+            dockerfile_path,
+            results_folder_path,
+            container_logs,
+            container_metrics,
+        )
+
     def _init_shared_dict(self):
         # TODO: Remove unecessary values
         shared_process_dict_template = {
@@ -318,19 +417,17 @@ class SecBench(DockerManager):
         if env_vars is None:
             env_vars = {}
 
-        client = self._require_docker()
-
         dockerfile_name = f'Dockerfile-{analysis_id}'
-        rel_cwd = os.path.relpath(self.cwd, self.root_folder_path)
+        rel_cwd, execution_folder_name = self._docker_workspace()
         dockerfile_paths_include = [
             {"source": "secbench", "target": "."},
-            {"source": rel_cwd, "target": f"./{os.path.basename(os.path.normpath(self.cwd))}"}
+            {"source": rel_cwd, "target": f"./{execution_folder_name}"}
         ]
         results_folder_path = f'{self.cwd}/results-{analysis_id}'
 
         # Paths relative to the root_folder_path
-        execution_folder_name = os.path.basename(os.path.normpath(self.cwd)) # "code_runner"
         env_variables = {
+            'BENCHMARK_MODE': 'script',
             'ANALYSIS_ID': analysis_id,
             'EXPERIMENT_WORKDIR': f'./{execution_folder_name}/',
             'REQUIREMENTS_FILE': f'./{execution_folder_name}/{os.path.basename(requirements_file)}',
@@ -343,38 +440,61 @@ class SecBench(DockerManager):
 
         dockerfile_path = self.create_dockerfile(self.cwd, language,
             language_version, dockerfile_paths_include, env_variables, dockerfile_name)
-        image = self.build_docker_image(analysis_id, dockerfile_path)
+        runtime_env = self._docker_runtime_environment(env_vars, 'script')
+        return self._run_docker_benchmark(
+            analysis_id,
+            dockerfile_path,
+            results_folder_path,
+            runtime_env,
+        )
 
-        # Pass save_to_file and streaming_mode to the container environment
-        env_vars['SAVE_TO_FILE'] = '1' if self.save_to_file else '0'
-        env_vars['STREAMING_MODE'] = '1' if self.streaming_mode else '0'
-        if self.streaming_mode:
-            amqp_url = os.environ.get('AMQP_URL', '')
-            queue_name = os.environ.get('QUEUE_NAME', '')
-            if amqp_url and queue_name:
-                env_vars['AMQP_URL'] = amqp_url
-                env_vars['QUEUE_NAME'] = queue_name
+    def _benchmark_command_docker(self, command, analysis_id,
+                                  setup_script=None, env_vars=None):
+        """Benchmark a command in the configured Docker or gVisor runtime."""
+        self.is_docker_exec = True
+        self._require_new_analysis_output(include_container=True)
+        setup_script = self._validate_setup_script(setup_script)
+        rel_cwd, execution_folder_name = self._docker_workspace()
 
-        run_success, container, container_logs, container_metrics = False, None, None, None
-        try:
-            run_success, container, container_logs, container_metrics = self.run_docker_container(
-                image, results_folder_path, analysis_id, self.process_timeout, env_vars
-            )
-        except Exception as e:
-            print(f"Docker container operation failed: {str(e)}")
-        finally:
-            try:
-                if container is not None:
-                    self.remove_docker_container(container)
-                else:
-                    container_name = f"secbench-{analysis_id}"
-                    container_obj = client.containers.get(container_name)
-                    self.remove_docker_container(container_obj)
-            except Exception:
-                pass  # Container doesn't exist or already removed
-            self.remove_docker_image(image)
+        dockerfile_name = f'Dockerfile-{analysis_id}'
+        dockerfile_paths_include = [
+            {"source": "secbench", "target": "."},
+            {"source": rel_cwd, "target": f"./{execution_folder_name}"},
+        ]
+        results_folder_path = f'{self.cwd}/results-{analysis_id}'
+        env_variables = {
+            'BENCHMARK_MODE': 'command',
+            'ANALYSIS_ID': analysis_id,
+            'EXPERIMENT_WORKDIR': f'./{execution_folder_name}/',
+            'RESULTS_FOLDER': f'./{execution_folder_name}/results-{analysis_id}',
+            'PROCESS_TIMEOUT': str(self.process_timeout),
+            'PROCESS_WARNING_TIMEOUT': str(self.process_warning_timeout),
+        }
 
-        return run_success, dockerfile_path, results_folder_path, container_logs, container_metrics
+        dockerfile_path = self.create_dockerfile(
+            self.cwd,
+            'command',
+            '3.12-bookworm',
+            dockerfile_paths_include,
+            env_variables,
+            dockerfile_name,
+            template_name='Dockerfile-command.j2',
+            template_variables={
+                'setup_script': setup_script,
+                'execution_folder_name': execution_folder_name,
+            },
+        )
+        runtime_env = self._docker_runtime_environment(
+            env_vars,
+            'command',
+            command=command,
+        )
+        return self._run_docker_benchmark(
+            analysis_id,
+            dockerfile_path,
+            results_folder_path,
+            runtime_env,
+        )
 
     def benchmark_script(self, language, main_script, requirements_file, env_vars=None,
                          analysis_id=None, language_version=None):
@@ -473,7 +593,8 @@ class SecBench(DockerManager):
                 os.remove(Rprofile_path)
         return results
 
-    def benchmark_command(self, command, env_vars=None, analysis_id=None):
+    def benchmark_command(self, command, env_vars=None, analysis_id=None,
+                          setup_script=None):
         """
         Benchmark a shell command by monitoring its hardware usage and execution metrics.
 
@@ -482,14 +603,35 @@ class SecBench(DockerManager):
             env_vars (dict, optional): Environment variables for the command.
             analysis_id (str, optional): Run identifier used in output paths.
               A unique identifier is generated when omitted.
+            setup_script (str, optional): Trusted setup file relative to ``cwd``.
+              It runs during container image construction and is not measured.
+              This option is available only for Docker and gVisor execution.
 
         Returns:
-            dict: Raw results containing hardware metrics, execution timing, process status,
-              output content and monitoring data
+            dict: Host raw results containing hardware metrics and execution data.
+            tuple: Docker/gVisor execution status, generated Dockerfile path,
+              results folder, container logs, and final in-memory metric chunk.
 
         Raises:
             Exception: Any non-timeout related exceptions during execution
         """
+
+        if not isinstance(command, str) or not command.strip():
+            raise ValueError("command must be a non-empty string")
+
+        if self.execution_environment != 'host':
+            analysis_id = self._configure_analysis(analysis_id)
+            return self._benchmark_command_docker(
+                command=command,
+                analysis_id=analysis_id,
+                setup_script=setup_script,
+                env_vars=env_vars,
+            )
+
+        if setup_script is not None:
+            raise ValueError(
+                "setup_script is available only for Docker or gVisor command execution"
+            )
 
         self._configure_analysis(analysis_id)
         self._require_new_analysis_output()
@@ -2359,12 +2501,15 @@ def main() -> None:
     """
     Main function to run the SecBench in Docker mode.
 
-    This function serves as the entry point for the SecBench when executed in docker.
-    It initializes and executes the SecBench to analyze a Python 3 script. Finally,
+    This function serves as the entry point for SecBench when executed in Docker.
+    It initializes and executes either a managed script or an arbitrary command. Finally,
     it saves the statistics-<analysis_id>.json and metadata-<analysis_id>.json files
     in the specified results folder.
 
     Environment Variables Required:
+    - BENCHMARK_MODE: Either "script" or "command". Defaults to "script" for
+        compatibility with older generated script images.
+    - BENCHMARK_COMMAND: The command to run when BENCHMARK_MODE is "command".
     - ANALYSIS_ID: A unique identifier for the analysis.
     - EXPERIMENT_WORKDIR: The relative (to Dockerfile WORKDIR) working directory path for
         the experiment, i.e., the execution folder (e.g. ./code_runner/).
@@ -2376,6 +2521,8 @@ def main() -> None:
         relative to the working directory.
     """
 
+    BENCHMARK_MODE = os.getenv('BENCHMARK_MODE', 'script')
+    BENCHMARK_COMMAND = os.getenv('BENCHMARK_COMMAND')
     ANALYSIS_ID = os.getenv('ANALYSIS_ID')
     EXPERIMENT_WORKDIR = os.getenv('EXPERIMENT_WORKDIR')
     REQUIREMENTS_FILE = os.getenv('REQUIREMENTS_FILE')
@@ -2394,12 +2541,24 @@ def main() -> None:
         save_to_file=os.getenv('SAVE_TO_FILE', '1') == '1',
         streaming_mode=os.getenv('STREAMING_MODE', '0') == '1'
     )
-    result = bm.benchmark_script(
-        LANGUAGE,
-        EXPERIMENT_FILE,
-        REQUIREMENTS_FILE,
-        analysis_id=ANALYSIS_ID,
-    )
+    if BENCHMARK_MODE == 'script':
+        result = bm.benchmark_script(
+            LANGUAGE,
+            EXPERIMENT_FILE,
+            REQUIREMENTS_FILE,
+            analysis_id=ANALYSIS_ID,
+        )
+    elif BENCHMARK_MODE == 'command':
+        if not BENCHMARK_COMMAND:
+            raise ValueError(
+                "BENCHMARK_COMMAND is required when BENCHMARK_MODE is 'command'"
+            )
+        result = bm.benchmark_command(
+            BENCHMARK_COMMAND,
+            analysis_id=ANALYSIS_ID,
+        )
+    else:
+        raise ValueError(f"Unsupported BENCHMARK_MODE: {BENCHMARK_MODE}")
     if result.get('exit_status') == -1:
         return
 

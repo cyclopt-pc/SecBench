@@ -1,0 +1,32 @@
+FROM python:3.12-bookworm
+
+RUN apt-get update && apt-get install -y \
+time \
+&& \
+apt-get clean && \
+rm -rf /var/lib/apt/lists/*
+
+RUN pip install --upgrade pip
+
+WORKDIR workspace/
+
+{% for key, value in env_vars.items() %}
+ENV {{ key }}="{{ value }}"
+{% endfor %}
+{% for path in paths %}
+COPY {{ path.source }} {{ path.target }}
+{% endfor %}
+
+COPY requirements_secbench_docker.txt .
+RUN pip install --prefer-binary -q -r requirements_secbench_docker.txt
+
+{% if setup_script %}
+# Trusted build-time preparation is excluded from benchmark measurements.
+RUN cd "{{ execution_folder_name }}" && sh "{{ setup_script }}"
+{% endif %}
+
+# Run SecBench and fix file ownership after execution.
+CMD ["sh", "-c", "\
+    trap 'chown -R ${HOST_UID:-1000}:${HOST_GID:-1000} ${RESULTS_FOLDER} 2>/dev/null || true' EXIT; \
+    python3 secbench.py\
+"]

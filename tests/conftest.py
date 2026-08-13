@@ -26,6 +26,21 @@ def is_docker_available():
     except Exception:
         return False
 
+
+def is_gvisor_available():
+    """Return whether Docker exposes the gVisor ``runsc`` runtime."""
+    try:
+        result = subprocess.run(
+            ["docker", "info", "--format", "{{json .Runtimes}}"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        return result.returncode == 0 and '"runsc"' in result.stdout
+    except Exception:
+        return False
+
 requires_docker = pytest.mark.skipif(
     not is_docker_available(), reason="Docker is not available"
 )

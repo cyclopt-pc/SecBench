@@ -3,6 +3,8 @@ import sys
 import os
 import time
 import csv
+import json
+import importlib
 import subprocess
 import shutil
 import docker
@@ -10,10 +12,141 @@ from pathlib import Path
 
 from secbench.secbench import SecBench
 from secbench.utils.docker_manager import DockerManager
-from conftest import is_docker_available
+from conftest import is_docker_available, is_gvisor_available
 
 
 class TestSecureDockerfileVersions:
+    def test_benchmark_command_dispatches_to_configured_container_runtime(
+        self, tmp_path, monkeypatch
+    ):
+        bm = SecBench(
+            cwd=str(tmp_path),
+            root_folder_path=str(tmp_path),
+            execution_environment="docker-gvisor",
+        )
+        expected = (True, "Dockerfile-command", "results-command", b"logs", {})
+        received = {}
+
+        def fake_container_benchmark(**kwargs):
+            received.update(kwargs)
+            return expected
+
+        monkeypatch.setattr(bm, "_benchmark_command_docker", fake_container_benchmark)
+
+        result = bm.benchmark_command(
+            command="./bin/application --input data.json",
+            analysis_id="command-test",
+            setup_script="setup.sh",
+            env_vars={"APP_VALUE": "example"},
+        )
+
+        assert result == expected
+        assert received == {
+            "command": "./bin/application --input data.json",
+            "analysis_id": "command-test",
+            "setup_script": "setup.sh",
+            "env_vars": {"APP_VALUE": "example"},
+        }
+
+    def test_host_command_rejects_setup_script(self, tmp_path):
+        bm = SecBench(cwd=str(tmp_path), execution_environment="host")
+
+        with pytest.raises(ValueError, match="only for Docker or gVisor"):
+            bm.benchmark_command("echo test", setup_script="setup.sh")
+
+    @pytest.mark.parametrize("setup_script", ["/tmp/setup.sh", "../setup.sh"])
+    def test_container_command_rejects_setup_outside_workspace(
+        self, tmp_path, setup_script
+    ):
+        bm = SecBench(
+            cwd=str(tmp_path),
+            root_folder_path=str(tmp_path),
+            execution_environment="docker",
+        )
+
+        with pytest.raises(ValueError, match="setup_script"):
+            bm._validate_setup_script(setup_script)
+
+    def test_command_template_uses_fixed_python_and_build_time_setup(self, tmp_path):
+        manager = DockerManager(root_folder_path=str(tmp_path))
+        dockerfile = manager.create_dockerfile(
+            str(tmp_path),
+            "command",
+            "3.12-bookworm",
+            paths=[
+                {"source": "secbench", "target": "."},
+                {"source": "experiment", "target": "./experiment"},
+            ],
+            env_variables={"BENCHMARK_MODE": "command"},
+            template_name="Dockerfile-command.j2",
+            template_variables={
+                "setup_script": "setup.sh",
+                "execution_folder_name": "experiment",
+            },
+        )
+
+        contents = Path(dockerfile).read_text(encoding="utf-8")
+        assert "FROM python:3.12-bookworm" in contents
+        assert 'ENV BENCHMARK_MODE="command"' in contents
+        assert "COPY experiment ./experiment" in contents
+        assert 'RUN cd "experiment" && sh "setup.sh"' in contents
+
+    def test_internal_command_environment_cannot_be_overridden(self, tmp_path):
+        bm = SecBench(cwd=str(tmp_path), execution_environment="docker")
+
+        environment = bm._docker_runtime_environment(
+            {
+                "BENCHMARK_MODE": "script",
+                "BENCHMARK_COMMAND": "wrong-command",
+                "APP_VALUE": "kept",
+            },
+            "command",
+            command="./application",
+        )
+
+        assert environment["BENCHMARK_MODE"] == "command"
+        assert environment["BENCHMARK_COMMAND"] == "./application"
+        assert environment["APP_VALUE"] == "kept"
+
+    def test_container_main_selects_command_mode(self, tmp_path, monkeypatch):
+        secbench_module = importlib.import_module("secbench.secbench")
+        calls = []
+
+        class FakeSecBench:
+            def __init__(self, **kwargs):
+                calls.append(("init", kwargs))
+
+            def benchmark_command(self, command, analysis_id=None):
+                calls.append(("command", command, analysis_id))
+                return {"exit_status": 0}
+
+            def benchmark_script(self, *args, **kwargs):
+                raise AssertionError("script mode must not run")
+
+            def load_metrics_from_csv(self):
+                calls.append(("load",))
+
+            def get_statistics_basic(self, with_raw=False):
+                return {"with_raw": with_raw}
+
+            def get_metadata(self):
+                return {"exit_status": 0}
+
+        monkeypatch.setattr(secbench_module, "SecBench", FakeSecBench)
+        monkeypatch.setenv("BENCHMARK_MODE", "command")
+        monkeypatch.setenv("BENCHMARK_COMMAND", "./application --value quoted")
+        monkeypatch.setenv("ANALYSIS_ID", "inner-command")
+        monkeypatch.setenv("EXPERIMENT_WORKDIR", str(tmp_path))
+        monkeypatch.setenv("RESULTS_FOLDER", str(tmp_path / "results"))
+        monkeypatch.setenv("PROCESS_TIMEOUT", "30")
+        monkeypatch.setenv("PROCESS_WARNING_TIMEOUT", "10")
+
+        secbench_module.main()
+
+        assert ("command", "./application --value quoted", "inner-command") in calls
+        assert (tmp_path / "results" / "statistics-inner-command.json").is_file()
+        assert (tmp_path / "results" / "metadata-inner-command.json").is_file()
+
     def test_benchmark_script_dispatches_to_configured_container_runtime(
         self, tmp_path, monkeypatch
     ):
@@ -153,7 +286,22 @@ class TestDockerOperations:
         if test_dir.exists():
             shutil.rmtree(test_dir)
 
-    def test_python_docker_happy_path(self, docker_test_env, workloads_dir):
+    @pytest.mark.parametrize(
+        "execution_environment",
+        [
+            "docker",
+            pytest.param(
+                "docker-gvisor",
+                marks=pytest.mark.skipif(
+                    not is_gvisor_available(),
+                    reason="gVisor runsc is not registered with Docker",
+                ),
+            ),
+        ],
+    )
+    def test_python_docker_happy_path(
+        self, docker_test_env, workloads_dir, execution_environment
+    ):
         test_dir = docker_test_env["test_dir"]
         workspace_root = docker_test_env["workspace_root"]
         
@@ -161,7 +309,7 @@ class TestDockerOperations:
             interval=0.1,
             cwd=str(test_dir),
             root_folder_path=str(workspace_root),
-            execution_environment="docker",
+            execution_environment=execution_environment,
             # Keep this functional test within common CI runner limits. The
             # production defaults intentionally remain 4 CPUs and 8 GB.
             cpu_limit=1,
@@ -172,7 +320,8 @@ class TestDockerOperations:
         shutil.copy(workloads_dir / "cpu_intensive.py", test_dir / "cpu_intensive.py")
         shutil.copy(workloads_dir / "requirements.txt", test_dir / "requirements.txt")
         
-        analysis_id = f"test_docker_{int(time.time())}"
+        runtime_name = execution_environment.replace("-", "_")
+        analysis_id = f"test_script_{runtime_name}_{int(time.time())}"
         run_success, dockerfile_path, results_folder_path, container_logs, container_metrics = bm.benchmark_script(
             analysis_id=analysis_id,
             language="python",
@@ -212,6 +361,121 @@ class TestDockerOperations:
         success, stats, meta = bm.load_docker_results(results_folder_path, analysis_id)
         assert success is True
         assert "RESULT:" in meta["std_out"]
+
+    @pytest.mark.parametrize(
+        "execution_environment",
+        [
+            "docker",
+            pytest.param(
+                "docker-gvisor",
+                marks=pytest.mark.skipif(
+                    not is_gvisor_available(),
+                    reason="gVisor runsc is not registered with Docker",
+                ),
+            ),
+        ],
+    )
+    def test_command_docker_without_setup(
+        self, docker_test_env, execution_environment
+    ):
+        test_dir = docker_test_env["test_dir"]
+        workspace_root = docker_test_env["workspace_root"]
+        runtime_name = execution_environment.replace("-", "_")
+        analysis_id = f"test_command_no_setup_{runtime_name}_{int(time.time())}"
+        bm = SecBench(
+            interval=0.1,
+            cwd=str(test_dir),
+            root_folder_path=str(workspace_root),
+            execution_environment=execution_environment,
+            cpu_limit=1,
+            mem_limit="1g",
+        )
+
+        run_success, _, results_folder, _, _ = bm.benchmark_command(
+            'python3 -c "import time; print(456); time.sleep(1)"',
+            analysis_id=analysis_id,
+        )
+
+        results_path = Path(results_folder)
+        metadata = json.loads(
+            (results_path / f"metadata-{analysis_id}.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        assert run_success is True
+        assert metadata["exit_status"] == 0
+        assert metadata["std_out"].strip() == "456"
+        assert (results_path / f"live_metrics-{analysis_id}.csv").is_file()
+        assert (results_path / f"container_metrics-{analysis_id}.csv").is_file()
+        assert (results_path / f"statistics-{analysis_id}.json").is_file()
+
+    @pytest.mark.parametrize(
+        "execution_environment",
+        [
+            "docker",
+            pytest.param(
+                "docker-gvisor",
+                marks=pytest.mark.skipif(
+                    not is_gvisor_available(),
+                    reason="gVisor runsc is not registered with Docker",
+                ),
+            ),
+        ],
+    )
+    def test_command_docker_with_setup_script(
+        self, docker_test_env, execution_environment
+    ):
+        test_dir = docker_test_env["test_dir"]
+        workspace_root = docker_test_env["workspace_root"]
+        workload = test_dir / "command_workload.sh"
+        setup = test_dir / "setup.sh"
+        workload.write_text(
+            "#!/bin/sh\nset -eu\n"
+            "test \"$1\" = \"quoted value\"\n"
+            "test \"$APP_VALUE\" = \"from-user\"\n"
+            "echo COMMAND_RESULT\nsleep 1\n",
+            encoding="utf-8",
+        )
+        setup.write_text(
+            "#!/bin/sh\nset -eu\nchmod +x ./command_workload.sh\n",
+            encoding="utf-8",
+        )
+
+        runtime_name = execution_environment.replace("-", "_")
+        analysis_id = f"test_command_{runtime_name}_{int(time.time())}"
+        bm = SecBench(
+            interval=0.1,
+            cwd=str(test_dir),
+            root_folder_path=str(workspace_root),
+            execution_environment=execution_environment,
+            cpu_limit=1,
+            mem_limit="1g",
+        )
+
+        run_success, dockerfile_path, results_folder, logs, _ = (
+            bm.benchmark_command(
+                "./command_workload.sh 'quoted value'",
+                analysis_id=analysis_id,
+                setup_script="setup.sh",
+                env_vars={"APP_VALUE": "from-user"},
+            )
+        )
+
+        results_path = Path(results_folder)
+        metadata_path = results_path / f"metadata-{analysis_id}.json"
+        live_csv = results_path / f"live_metrics-{analysis_id}.csv"
+        container_csv = results_path / f"container_metrics-{analysis_id}.csv"
+        statistics_path = results_path / f"statistics-{analysis_id}.json"
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+
+        assert run_success is True
+        assert Path(dockerfile_path).is_file()
+        assert b"Installing" not in (logs or b"")
+        assert metadata["exit_status"] == 0
+        assert "COMMAND_RESULT" in metadata["std_out"]
+        assert live_csv.is_file()
+        assert container_csv.is_file()
+        assert statistics_path.is_file()
 
     def test_hybrid_pid_plus_container(self, docker_test_env, workloads_dir):
         test_dir = docker_test_env["test_dir"]

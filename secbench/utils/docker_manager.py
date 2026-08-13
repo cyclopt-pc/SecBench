@@ -87,10 +87,17 @@ def save_csv(metrics, path, append=False, start_idx=0):
     read_o = io_stats.get("read_ops", {})
     write_o = io_stats.get("write_ops", {})
 
-    blk_rb = [sum(read_b.get(dev, [0] * n)[i] for dev in read_b) for i in range(n)]
-    blk_wb = [sum(write_b.get(dev, [0] * n)[i] for dev in write_b) for i in range(n)]
-    blk_ro = [sum(read_o.get(dev, [0] * n)[i] for dev in read_o) for i in range(n)]
-    blk_wo = [sum(write_o.get(dev, [0] * n)[i] for dev in write_o) for i in range(n)]
+    def io_sum(device_values):
+        return [
+            sum(values[i] if i < len(values) else 0
+                for values in device_values.values())
+            for i in range(n)
+        ]
+
+    blk_rb = io_sum(read_b)
+    blk_wb = io_sum(write_b)
+    blk_ro = io_sum(read_o)
+    blk_wo = io_sum(write_o)
 
     # Flatten network_stats: sum across all interfaces per sample
     net_stats = metrics.get("container_network_stats", metrics.get("network_stats", {}))
@@ -326,7 +333,10 @@ class DockerManager:
             )
 
     def create_dockerfile(self, output_file_path, language,
-                          language_version, paths=None, env_variables=None, dockerfile_name='Dockerfile'):
+                          language_version, paths=None, env_variables=None,
+                          dockerfile_name='Dockerfile',
+                          template_name='Dockerfile-python.j2',
+                          template_variables=None):
         """
         Create a Dockerfile dynamically using a Jinja2 template.
 
@@ -339,6 +349,9 @@ class DockerManager:
             env_variables (dict, optional): Environment variables for the Dockerfile.
                 Defaults to empty dict.
             dockerfile_name (str): Name of the Dockerfile. Defaults to 'Dockerfile'.
+            template_name (str): Jinja template used to generate the Dockerfile.
+            template_variables (dict, optional): Additional values required by
+              a specialized template.
 
         Returns:
             str: The path to the created Dockerfile.
@@ -352,6 +365,8 @@ class DockerManager:
 
         if env_variables is None:
             env_variables = {}
+        if template_variables is None:
+            template_variables = {}
 
         env = Environment(loader=FileSystemLoader([
             '.',
@@ -360,12 +375,13 @@ class DockerManager:
             'templates',
             os.path.join(os.path.dirname(os.path.abspath(__file__)), 'templates')
         ]))
-        template = env.get_template('Dockerfile-python.j2')
+        template = env.get_template(template_name)
         output = template.render(
             language=language,
             language_version=language_version,
             env_vars=env_variables,
-            paths=paths
+            paths=paths,
+            **template_variables,
         )
         dockerfile_path = os.path.join(output_file_path, dockerfile_name)
         with open(dockerfile_path, 'w') as f:
@@ -676,15 +692,22 @@ class DockerManager:
                 metrics["container_memory_stats"]["pgmajfault"].append(mem["pgmajfault"])
 
                 n = len(metrics["timestamps_s"])
-                for major, val in blk_rb.items():
-                    for key in ("read_bytes", "write_bytes", "read_ops", "write_ops"):
-                        metrics["container_io_stats"][key].setdefault(major, [])
-                        while len(metrics["container_io_stats"][key][major]) < n - 1:
-                            metrics["container_io_stats"][key][major].append(0)
-                    metrics["container_io_stats"]["read_bytes"][major].append(val)
-                    metrics["container_io_stats"]["write_bytes"][major].append(blk_wb.get(major, 0))
-                    metrics["container_io_stats"]["read_ops"][major].append(blk_ro.get(major, 0))
-                    metrics["container_io_stats"]["write_ops"][major].append(blk_wo.get(major, 0))
+                io_values = {
+                    "read_bytes": blk_rb,
+                    "write_bytes": blk_wb,
+                    "read_ops": blk_ro,
+                    "write_ops": blk_wo,
+                }
+                devices = set()
+                for key, current_values in io_values.items():
+                    devices.update(current_values)
+                    devices.update(metrics["container_io_stats"][key])
+                for major in devices:
+                    for key, current_values in io_values.items():
+                        series = metrics["container_io_stats"][key].setdefault(major, [])
+                        while len(series) < n - 1:
+                            series.append(0)
+                        series.append(current_values.get(major, 0))
 
                 for iface, idata in net.items():
                     if iface not in metrics["container_network_stats"]:

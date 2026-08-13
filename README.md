@@ -140,7 +140,7 @@ bm = SecBench(
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `interval` | `float` | `0.1` | Requested delay in seconds between metric-collection iterations. Collection time contributes to the achieved spacing. |
-| `cwd` | `str` | `"."` | Working directory for workload execution and the local `results/` directory. |
+| `cwd` | `str` | `"."` | Working directory for workload execution and run-specific result directories. |
 | `ishost` | `bool` | `True` | Identifies a host-side instance. SecBench sets this to `False` for its inner secure-container runner. |
 | `execution_environment` | `str` | `"host"` | Execution mode: `"host"`, `"docker"`, or `"docker-gvisor"`. The last selects the `runsc` runtime. |
 | `root_folder_path` | `str` | `"."` | Docker build-context root; files copied into generated images must be inside it. |
@@ -158,14 +158,70 @@ bm = SecBench(
 
 Import the main class from Python and call the mode you need.
 
+Every benchmark method accepts an optional `analysis_id`. If it is omitted,
+SecBench generates a unique ID. The ID is used in the run directory and output
+filenames; it is not repeated as a column in the metric CSVs. After the call,
+the selected values are available as `bm.analysis_id` and
+`bm.results_folder_path`.
+
+`benchmark_script()` and `benchmark_command()` select the execution path from the constructor's
+`execution_environment`: `"host"` runs locally, `"docker"` uses standard
+Docker, and `"docker-gvisor"` uses the registered `runsc` runtime. Container
+script execution additionally requires `language_version`.
+
 ### 1. Benchmark a standalone shell command
 ```python
 from secbench import SecBench
 
 bm = SecBench(interval=0.1)
-results = bm.benchmark_command("python3 my_script.py")
+results = bm.benchmark_command("python3 my_script.py", analysis_id="command-1")
 print(f"Exit status: {results['exit_status']}")
 ```
+
+To run an arbitrary command or compatible binary in Docker or gVisor, place
+all required files under `cwd`, which must itself be inside
+`root_folder_path`. SecBench copies that complete workspace through the same
+build-context mechanism used for containerized scripts:
+
+```python
+bm = SecBench(
+    interval=0.1,
+    cwd="command_workspace",
+    root_folder_path=".",
+    execution_environment="docker-gvisor",
+)
+run_success, dockerfile_path, results_folder, logs, container_metrics = (
+    bm.benchmark_command(
+        command="./bin/application --config config.json",
+        analysis_id="command-1",
+        setup_script="setup.sh",
+    )
+)
+```
+
+Containerized command mode uses SecBench's fixed `python:3.12-bookworm` base.
+The monitored application can use any compatible language or runtime prepared
+by the optional setup file. The setup path is relative to `cwd`, must remain
+inside that directory, and is invoked as `sh <setup_script>` during image
+construction before monitoring begins. It can install runtimes or libraries,
+compile code, and grant targeted executable permissions, for example:
+
+```sh
+#!/bin/sh
+set -eu
+
+apt-get update
+apt-get install -y --no-install-recommends default-jre-headless
+rm -rf /var/lib/apt/lists/*
+chmod +x ./bin/application
+```
+
+The setup file itself does not require executable permission. Files executed
+directly, such as `./bin/application`, do; grant that permission in setup or
+preserve it in the source workspace. Do not apply executable permission to all
+workspace files. Setup runs during the ordinary Docker image build—even when
+the workload later uses gVisor—so it must be trusted. Setup is rejected for
+host command execution rather than being run implicitly on the host.
 
 ### 2. Benchmark a script locally (Python/Node.js/R)
 ```python
@@ -176,6 +232,7 @@ results = bm.benchmark_script(
     language="python",
     main_script="main.py",
     requirements_file="requirements.txt",
+    analysis_id="host-script-1",
 )
 ```
 
@@ -189,7 +246,7 @@ bm = SecBench(
     execution_environment="docker-gvisor",
     root_folder_path=".",
 )
-run_success, dockerfile_path, results_folder_path, container_logs, container_metrics = bm.benchmark_script_docker(
+run_success, dockerfile_path, results_folder_path, container_logs, container_metrics = bm.benchmark_script(
     analysis_id="exp-1",
     language="python",
     language_version="3.9-slim",
@@ -198,9 +255,13 @@ run_success, dockerfile_path, results_folder_path, container_logs, container_met
 )
 ```
 
+Python Docker and gVisor workloads must select Python 3.9 or newer. SecBench
+rejects older Python image versions before starting a Docker build because the
+dependencies installed in the secure image no longer support Python 3.8.
+
 ### 4. Monitor existing process IDs (recursive PID tree)
 ```python
-results = bm.benchmark_pids([1234, 5678])
+results = bm.benchmark_pids([1234, 5678], analysis_id="pid-run-1")
 ```
 
 ### 5. Monitor host processes and Docker containers together (Hybrid Mode)
@@ -208,6 +269,7 @@ results = bm.benchmark_pids([1234, 5678])
 results = bm.benchmark_hybrid(
     pids=[1234],
     containers=["my-container"],
+    analysis_id="hybrid-1",
 )
 ```
 
@@ -243,12 +305,14 @@ results = bm.benchmark_system() # Stop execution anytime with Ctrl+C
 
 When the package runs inside a Docker container, `secbench/secbench.py` expects these environment variables:
 
+- `BENCHMARK_MODE` (`script` or `command`; defaults to `script`)
+- `BENCHMARK_COMMAND` (command mode only)
 - `ANALYSIS_ID`
 - `EXPERIMENT_WORKDIR`
-- `REQUIREMENTS_FILE`
-- `EXPERIMENT_FILE`
+- `REQUIREMENTS_FILE` (script mode only)
+- `EXPERIMENT_FILE` (script mode only)
 - `RESULTS_FOLDER`
-- `LANGUAGE`
+- `LANGUAGE` (script mode only)
 - `PROCESS_TIMEOUT`
 - `PROCESS_WARNING_TIMEOUT`
 - `SAVE_TO_FILE` (optional)
@@ -256,17 +320,17 @@ When the package runs inside a Docker container, `secbench/secbench.py` expects 
 - `AMQP_URL` (optional)
 - `QUEUE_NAME` (optional)
 
-In that mode, the tool benchmarks the configured script, then writes:
+In that mode, the tool benchmarks the configured script or command, then writes:
 
-- `results-<analysis_id>/live_metrics.csv`: process-tree and system telemetry collected by the inner SecBench instance.
-- `results-<analysis_id>/container_metrics.csv`: cgroup-v2 telemetry collected independently by the host-side container collector.
+- `results-<analysis_id>/live_metrics-<analysis_id>.csv`: process-tree and system telemetry collected by the inner SecBench instance.
+- `results-<analysis_id>/container_metrics-<analysis_id>.csv`: cgroup-v2 telemetry collected independently by the host-side container collector.
 - `results-<analysis_id>/statistics-<analysis_id>.json`: processed time series and numerical summaries, with the inner raw measurements included under `raw`.
 - `results-<analysis_id>/metadata-<analysis_id>.json`: workload PID, start/end timestamps, exit status, stdout/stderr, and termination flags.
 
 The two CSV files are created when `save_to_file=True`, which is the default.
 Because container samples are flushed periodically, the `container_metrics`
-value returned by `benchmark_script_docker()` contains only the final unflushed
-chunk and may be empty. In file-saving mode, `container_metrics.csv` is the
+value returned by container-backed `benchmark_script()` or `benchmark_command()` contains only the final unflushed
+chunk and may be empty. In file-saving mode, the ID-qualified container metrics CSV is the
 complete container time series.
 
 ## Troubleshooting
@@ -288,9 +352,14 @@ complete container time series.
 
 ### CSV telemetry
 
-When `save_to_file=True`, command, PID, system, and hybrid monitoring append
-flattened samples to `<cwd>/results/live_metrics.csv`. Hybrid rows include the
+When `save_to_file=True`, command, PID, system, and hybrid monitoring write
+flattened samples to
+`<cwd>/results-<analysis_id>/live_metrics-<analysis_id>.csv`. Hybrid rows include the
 separate `container_metrics_*` and compatible `aggregated_metrics_*` columns.
+Command monitoring also writes `metadata-<analysis_id>.json`; host-side
+`benchmark_script()` receives the same file because it runs the prepared script
+through command monitoring. PID, system, and hybrid modes do not create this
+execution-metadata file because SecBench does not launch their monitored targets.
 For example:
 ```csv
 sample_milliseconds,cpu_percentages,memory_values_rss,memory_values_pss,container_metrics_memory_current,container_metrics_memory_anon,aggregated_metrics_memory_total_estimate
@@ -316,24 +385,26 @@ sections. In the AMQP/GUI CSV, the secure CPU-time fields flatten to
 `container_cpu_stats_user_seconds` and
 `container_cpu_stats_system_seconds`.
 
-Secure Docker/gVisor execution additionally writes `container_metrics.csv` in
-its `results-<analysis_id>/` directory. Its fields use the standalone
+Secure Docker/gVisor execution additionally writes
+`container_metrics-<analysis_id>.csv` in its `results-<analysis_id>/`
+directory. Its fields use the standalone
 `container_*` names shown above. The inner process/system collector writes
-`live_metrics.csv` in the same directory.
+`live_metrics-<analysis_id>.csv` in the same directory.
 
 When live AMQP messages are consumed by the GUI, it writes one flattened file
 per queue as `monitoring_gui/results/<queue_name>.csv`. These GUI files are
 consumer-side copies and are separate from SecBench's local CSV files.
 
-### Secure-execution JSON files
+### Execution JSON files
 
-Successful secure Docker/gVisor execution writes two JSON documents based on
-the collected inner-process data:
+Command and host-script execution write the metadata document below. Successful
+secure Docker/gVisor execution writes both documents based on the collected
+inner-process data:
 
 | File | Actual top-level contents |
 |---|---|
 | `statistics-<analysis_id>.json` | `timeseries` (timestamps, normalized CPU, RSS and USS), `numericals` (execution time and CPU, memory, and I/O summaries), `metadata`, and `raw` telemetry. |
-| `metadata-<analysis_id>.json` | `target_process_pid`, `execution_start`, `execution_end`, `exit_status`, `std_out`, `err_out`, `terminated`, and `skip_benchmarking`. |
+| `metadata-<analysis_id>.json` | Written for command, host-script, and secure-script execution. Contains `target_process_pid`, `execution_start`, `execution_end`, `exit_status`, `std_out`, `err_out`, `terminated`, and `skip_benchmarking`. |
 
 No `result-<analysis_id>.json` file is produced.
 
