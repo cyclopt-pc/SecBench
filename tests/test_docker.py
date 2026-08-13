@@ -7,6 +7,7 @@ import json
 import importlib
 import subprocess
 import shutil
+import threading
 import docker
 from pathlib import Path
 
@@ -542,6 +543,138 @@ class TestDockerOperations:
             assert len(results["container_metrics"]) == len(results["sample_milliseconds"])
         finally:
             container.remove(force=True)
+
+    def test_target_container_stop_start_recovers_same_identity(self, docker_test_env):
+        test_dir = docker_test_env["test_dir"]
+        client = docker.from_env()
+        container = client.containers.run(
+            "python:3.9-slim",
+            ["python3", "-c", "import time; time.sleep(30)"],
+            name=f"secbench-restart-{time.time_ns()}",
+            detach=True,
+        )
+        transition_errors = []
+
+        def restart_container():
+            try:
+                time.sleep(0.3)
+                container.stop(timeout=0)
+                time.sleep(0.4)
+                container.start()
+            except Exception as error:  # Surface lifecycle failures in the test thread.
+                transition_errors.append(error)
+
+        transition = threading.Thread(target=restart_container)
+        transition.start()
+        try:
+            benchmark = SecBench(interval=0.05, save_to_file=True, cwd=str(test_dir))
+            results = benchmark.benchmark_targets(
+                containers=[container],
+                duration=1.6,
+                analysis_id="container-restart",
+            )
+            transition.join(timeout=5)
+
+            assert not transition.is_alive()
+            assert transition_errors == []
+            assert results["exit_status"] == 0
+
+            results_path = test_dir / "results-container-restart"
+            with (
+                results_path / "live_metrics-container-restart.csv"
+            ).open(newline="", encoding="utf-8") as csv_file:
+                rows = list(csv.DictReader(csv_file))
+
+            available = [
+                int(row["container_metrics_available_containers"])
+                for row in rows
+            ]
+            assert 0 in available
+            recovery_index = next(
+                index
+                for index in range(1, len(available))
+                if available[index - 1] == 0 and available[index] == 1
+            )
+            assert float(
+                rows[recovery_index]["container_metrics_cpu_percent"]
+            ) == 0.0
+
+            event_path = (
+                results_path / "container_unavailable-container-restart.jsonl"
+            )
+            events = [
+                json.loads(line)
+                for line in event_path.read_text(encoding="utf-8").splitlines()
+            ]
+            assert events
+            assert {event["container_id"] for event in events} == {container.id}
+            assert all(event["status"] != "removed" for event in events)
+        finally:
+            transition.join(timeout=5)
+            try:
+                container.remove(force=True)
+            except docker.errors.NotFound:
+                pass
+
+    def test_removed_target_container_stops_with_error(self, docker_test_env):
+        test_dir = docker_test_env["test_dir"]
+        client = docker.from_env()
+        container = client.containers.run(
+            "python:3.9-slim",
+            ["python3", "-c", "import time; time.sleep(30)"],
+            name=f"secbench-removal-{time.time_ns()}",
+            detach=True,
+        )
+        container_id = container.id
+        container_name = container.name
+        transition_errors = []
+
+        def remove_container():
+            try:
+                time.sleep(0.3)
+                container.remove(force=True)
+            except Exception as error:
+                transition_errors.append(error)
+
+        transition = threading.Thread(target=remove_container)
+        transition.start()
+        started = time.monotonic()
+        try:
+            benchmark = SecBench(interval=0.05, save_to_file=True, cwd=str(test_dir))
+            results = benchmark.benchmark_targets(
+                containers=[container],
+                duration=5,
+                analysis_id="container-removal",
+            )
+            transition.join(timeout=5)
+
+            assert not transition.is_alive()
+            assert transition_errors == []
+            assert time.monotonic() - started < 4.5
+            assert results["exit_status"] == -1
+            assert container_name in results["err_out"]
+            assert container_id in results["err_out"]
+
+            event_path = (
+                test_dir
+                / "results-container-removal"
+                / "container_unavailable-container-removal.jsonl"
+            )
+            events = [
+                json.loads(line)
+                for line in event_path.read_text(encoding="utf-8").splitlines()
+            ]
+            assert events[-1]["status"] in {"removing", "removed"}
+            assert events[-1]["reason"] in {
+                "permanent_container_state",
+                "container_removed",
+            }
+        finally:
+            transition.join(timeout=5)
+            try:
+                container.remove(force=True)
+            except docker.errors.NotFound:
+                pass
 
     def test_container_tick_matches_live_cgroup_sources(self, docker_test_env):
         """Compare a real tick with the cgroup-v2 files it claims to expose."""

@@ -44,12 +44,12 @@ if __name__ == "__main__":
     from utils.utils import current_milli_time, moving_average, call_attr_safe, add_dict_values, remove_dict_keys, ionice_to_dict, get_dict_safe
     from utils.timeout_handler import TimeoutHandler
     from utils.venv_installer import VenvInstaller
-    from utils.docker_manager import DockerManager
+    from utils.docker_manager import DockerManager, CgroupTelemetryError
 else:
     from .utils.utils import current_milli_time, moving_average, call_attr_safe, add_dict_values, remove_dict_keys, ionice_to_dict, get_dict_safe
     from .utils.timeout_handler import TimeoutHandler
     from .utils.venv_installer import VenvInstaller
-    from .utils.docker_manager import DockerManager
+    from .utils.docker_manager import DockerManager, CgroupTelemetryError
 
 load_dotenv(dotenv_path=os.path.join(os.path.dirname(__file__), '.env'), override=True)
 
@@ -121,6 +121,7 @@ class SecBench(DockerManager):
         ]
         if include_container:
             filenames.append(f"container_metrics-{self.analysis_id}.csv")
+        filenames.append(f"container_unavailable-{self.analysis_id}.jsonl")
         existing = [
             os.path.join(self.results_folder_path, filename)
             for filename in filenames
@@ -921,7 +922,8 @@ class SecBench(DockerManager):
             self._wait_for_pid_exit(valid_pids, timeout=duration)
 
             self.shared_process_dict['execution_end'] = current_milli_time()
-            self.shared_process_dict['exit_status'] = 0
+            if self.shared_process_dict['exit_status'] is None:
+                self.shared_process_dict['exit_status'] = 0
             self.shared_process_dict['terminated'] = False
 
             hardware_usage_monitor.join()
@@ -929,10 +931,14 @@ class SecBench(DockerManager):
             try:
                 if duration is None:
                     while True:
+                        if self.shared_process_dict['exit_status'] is not None:
+                            break
                         time.sleep(self.interval)
                 else:
                     deadline = time.monotonic() + duration
                     while True:
+                        if self.shared_process_dict['exit_status'] is not None:
+                            break
                         remaining = deadline - time.monotonic()
                         if remaining <= 0:
                             break
@@ -941,7 +947,8 @@ class SecBench(DockerManager):
                 print("\nMonitoring stopped by user.")
 
             self.shared_process_dict["execution_end"] = current_milli_time()
-            self.shared_process_dict["exit_status"] = 0
+            if self.shared_process_dict["exit_status"] is None:
+                self.shared_process_dict["exit_status"] = 0
             hardware_usage_monitor.join()
 
         return self.get_raw_results()
@@ -1006,6 +1013,9 @@ class SecBench(DockerManager):
 
         deadline = None if timeout is None else time.monotonic() + timeout
         while True:
+            if self.shared_process_dict.get('exit_status') is not None:
+                return False
+
             for pid, proc in processes.items():
                 try:
                     if not proc.is_running():
@@ -1110,6 +1120,51 @@ class SecBench(DockerManager):
             "tasks_current": num_threads_data + container_data["tasks_current"],
         }
 
+    def _record_unavailable_container(self, container, timestamp, error):
+        """Record a failed target sample and classify whether it can recover."""
+        container_id = getattr(container, "id", str(container))
+        container_name = getattr(container, "name", container_id)
+        try:
+            container.reload()
+            status = getattr(container, "status", None) or "unknown"
+        except Exception as docker_error:  # Docker exposes transport-specific errors.
+            response = getattr(docker_error, "response", None)
+            removed = (
+                docker_error.__class__.__name__ == "NotFound"
+                or getattr(response, "status_code", None) == 404
+            )
+            status = "removed" if removed else "unknown"
+
+        permanent = status in {"removed", "removing", "dead"}
+        if status == "removed":
+            reason = "container_removed"
+        elif permanent:
+            reason = "permanent_container_state"
+        elif status == "unknown":
+            reason = "docker_unavailable"
+        else:
+            reason = "cgroup_unavailable"
+
+        if self.save_to_file:
+            os.makedirs(self.results_folder_path, exist_ok=True)
+            path = os.path.join(
+                self.results_folder_path,
+                f"container_unavailable-{self.analysis_id}.jsonl",
+            )
+            event = {
+                "sample_milliseconds": timestamp,
+                "container_id": container_id,
+                "container_name": container_name,
+                "status": status,
+                "reason": reason,
+                "error": str(error),
+            }
+            with open(path, "a", encoding="utf-8") as event_file:
+                event_file.write(json.dumps(event) + "\n")
+
+        description = f"{container_name} ({container_id}): {reason} ({status})"
+        return permanent, description
+
     def collect_hardware_usage(self, system_only=False, target_containers=None):
         ''' Collects the process resource usage of CPU, RAM and I/O counters '''
         if target_containers is None:
@@ -1205,6 +1260,7 @@ class SecBench(DockerManager):
             if any_root_exited:
                 break
 
+            permanent_container_losses = []
             try:
                 # Initialize accumulators for this sample
                 cpu_percentage = 0
@@ -1354,6 +1410,7 @@ class SecBench(DockerManager):
                 container_data = None
                 if include_container_metrics:
                     container_data = {
+                        "available_containers": 0,
                         "cpu_percent": 0.0,
                         "user_seconds": 0.0,
                         "system_seconds": 0.0,
@@ -1378,8 +1435,22 @@ class SecBench(DockerManager):
                 for c_obj in container_objs:
                     c_name = getattr(c_obj, "id", getattr(c_obj, "name", "container"))
                     c_prev_state = container_states.get(c_name)
-                    c_m, new_state = self.sample_container_tick(c_obj, c_prev_state)
+                    try:
+                        c_m, new_state = self.sample_container_tick(c_obj, c_prev_state)
+                    except CgroupTelemetryError as error:
+                        # A restart may move the same container to a new cgroup.
+                        container_states.pop(c_name, None)
+                        permanent, description = self._record_unavailable_container(
+                            c_obj,
+                            timestamp,
+                            error,
+                        )
+                        if permanent:
+                            permanent_container_losses.append(description)
+                        continue
+
                     container_states[c_name] = new_state
+                    container_data["available_containers"] += 1
                     for key, value in c_m.items():
                         container_data[key] += value
 
@@ -1606,6 +1677,16 @@ class SecBench(DockerManager):
                 print('Access Denied ... Printing once is OK')
             # except Exception as e: # TODO: Catch general exceptions
             #     pass
+
+            if permanent_container_losses:
+                self.shared_process_dict["exit_status"] = -1
+                self.shared_process_dict["terminated"] = False
+                self.shared_process_dict["std_out"] = None
+                self.shared_process_dict["err_out"] = (
+                    "Target monitoring stopped because selected container(s) "
+                    "cannot recover: " + ", ".join(permanent_container_losses)
+                )
+                break
 
             time.sleep(self.interval)
 

@@ -786,25 +786,31 @@ class DockerManager:
             container,
             prev_state.get("cgroup_path"),
         )
+        container_id = getattr(container, "id", container)
+
+        def telemetry_error(source, error):
+            raise CgroupTelemetryError(
+                f"Cannot collect cgroup-v2 telemetry for container {container_id}: "
+                f"failed to read {source}: {error}"
+            ) from error
 
         # 1. Read CPU usage_usec, user_usec, system_usec
         cpu_ns = 0
         user_sec = 0.0
         sys_sec = 0.0
-        if cgroup_path:
-            try:
-                with open(f"{cgroup_path}/cpu.stat") as f:
-                    for line in f:
-                        parts = line.split()
-                        if parts:
-                            if parts[0] == "usage_usec":
-                                cpu_ns = int(parts[1]) * 1000
-                            elif parts[0] == "user_usec":
-                                user_sec = int(parts[1]) / 1_000_000.0
-                            elif parts[0] == "system_usec":
-                                sys_sec = int(parts[1]) / 1_000_000.0
-            except Exception:
-                pass
+        try:
+            with open(f"{cgroup_path}/cpu.stat") as f:
+                for line in f:
+                    parts = line.split()
+                    if parts:
+                        if parts[0] == "usage_usec":
+                            cpu_ns = int(parts[1]) * 1000
+                        elif parts[0] == "user_usec":
+                            user_sec = int(parts[1]) / 1_000_000.0
+                        elif parts[0] == "system_usec":
+                            sys_sec = int(parts[1]) / 1_000_000.0
+        except (OSError, ValueError, IndexError) as error:
+            telemetry_error("cpu.stat", error)
 
         sys_ns = 0
         try:
@@ -813,9 +819,10 @@ class DockerManager:
             with open("/proc/stat") as f:
                 line = f.readline()
             sys_ns = int(sum(int(x) for x in line.split()[1:]) * NS_PER_TICK)
-        except Exception:
-            pass
+        except (OSError, ValueError) as error:
+            telemetry_error("/proc/stat", error)
 
+        has_cpu_baseline = "cpu_ns" in prev_state and "sys_ns" in prev_state
         prev_cpu = prev_state.get("cpu_ns", 0)
         prev_sys = prev_state.get("sys_ns", 0)
 
@@ -826,7 +833,7 @@ class DockerManager:
         cpu_delta = cpu_ns - prev_cpu
         sys_delta = sys_ns - prev_sys
 
-        if sys_delta > 0 and cpu_delta >= 0:
+        if has_cpu_baseline and sys_delta > 0 and cpu_delta >= 0:
             cpu_percent = round((cpu_delta / sys_delta) * TOTAL_SYSTEM_CPUS * 100.0, 2)
         else:
             cpu_percent = 0.0
@@ -843,72 +850,70 @@ class DockerManager:
         mem_pgfault = 0
         mem_pgmajfault = 0
 
-        if cgroup_path:
-            try:
-                with open(f"{cgroup_path}/memory.current") as f:
-                    memory_current = int(f.read().strip())
-            except Exception:
-                pass
-            try:
-                with open(f"{cgroup_path}/memory.stat") as f:
-                    for line in f:
-                        parts = line.split()
-                        if len(parts) == 2:
-                            k, v = parts[0], int(parts[1])
-                            if k == "anon":
-                                memory_anon = v
-                            elif k == "file":
-                                memory_file = v
-                            elif k == "active_anon":
-                                mem_active_anon = v
-                            elif k == "inactive_anon":
-                                mem_inactive_anon = v
-                            elif k == "active_file":
-                                mem_active_file = v
-                            elif k == "inactive_file":
-                                mem_inactive_file = v
-                            elif k == "pgfault":
-                                mem_pgfault = v
-                            elif k == "pgmajfault":
-                                mem_pgmajfault = v
-            except Exception:
-                pass
-            try:
-                with open(f"{cgroup_path}/memory.swap.current") as f:
-                    mem_swap = int(f.read().strip())
-            except Exception:
-                pass
+        try:
+            with open(f"{cgroup_path}/memory.current") as f:
+                memory_current = int(f.read().strip())
+        except (OSError, ValueError) as error:
+            telemetry_error("memory.current", error)
+        try:
+            with open(f"{cgroup_path}/memory.stat") as f:
+                for line in f:
+                    parts = line.split()
+                    if len(parts) == 2:
+                        k, v = parts[0], int(parts[1])
+                        if k == "anon":
+                            memory_anon = v
+                        elif k == "file":
+                            memory_file = v
+                        elif k == "active_anon":
+                            mem_active_anon = v
+                        elif k == "inactive_anon":
+                            mem_inactive_anon = v
+                        elif k == "active_file":
+                            mem_active_file = v
+                        elif k == "inactive_file":
+                            mem_inactive_file = v
+                        elif k == "pgfault":
+                            mem_pgfault = v
+                        elif k == "pgmajfault":
+                            mem_pgmajfault = v
+        except (OSError, ValueError) as error:
+            telemetry_error("memory.stat", error)
+        try:
+            with open(f"{cgroup_path}/memory.swap.current") as f:
+                mem_swap = int(f.read().strip())
+        except (OSError, ValueError):
+            # Swap accounting may be disabled even on an otherwise valid cgroup.
+            pass
 
         # 3. Read Block IO
         tot_read = 0
         tot_write = 0
         tot_read_ops = 0
         tot_write_ops = 0
-        if cgroup_path:
-            try:
-                with open(f"{cgroup_path}/io.stat") as f:
-                    for line in f:
-                        parts = line.split()
-                        for token in parts[1:]:
-                            if token.startswith("rbytes="):
-                                tot_read += int(token[7:])
-                            elif token.startswith("wbytes="):
-                                tot_write += int(token[7:])
-                            elif token.startswith("rios="):
-                                tot_read_ops += int(token[5:])
-                            elif token.startswith("wios="):
-                                tot_write_ops += int(token[5:])
-            except Exception:
-                pass
+        try:
+            with open(f"{cgroup_path}/io.stat") as f:
+                for line in f:
+                    parts = line.split()
+                    for token in parts[1:]:
+                        if token.startswith("rbytes="):
+                            tot_read += int(token[7:])
+                        elif token.startswith("wbytes="):
+                            tot_write += int(token[7:])
+                        elif token.startswith("rios="):
+                            tot_read_ops += int(token[5:])
+                        elif token.startswith("wios="):
+                            tot_write_ops += int(token[5:])
+        except (OSError, ValueError) as error:
+            telemetry_error("io.stat", error)
 
         # 4. Read the number of tasks in the cgroup
         tasks_current = 0
-        if cgroup_path:
-            try:
-                with open(f"{cgroup_path}/pids.current") as f:
-                    tasks_current = int(f.read().strip())
-            except Exception:
-                pass
+        try:
+            with open(f"{cgroup_path}/pids.current") as f:
+                tasks_current = int(f.read().strip())
+        except (OSError, ValueError) as error:
+            telemetry_error("pids.current", error)
 
         new_state = {
             "cgroup_path": cgroup_path,

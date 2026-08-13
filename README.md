@@ -309,9 +309,35 @@ Calling `benchmark_targets()` without a PID or container is rejected; use
 `benchmark_system()` for system-only monitoring. With PID targets, monitoring
 stops when any selected root PID exits or the optional duration expires. With
 container targets only, use `duration` or stop manually with Ctrl+C. Container
-termination does not currently stop the monitoring loop. Target selection is
-strict: if any requested PID is invalid or inaccessible, SecBench rejects the
-complete call before monitoring starts instead of silently monitoring a subset.
+sampling failures do not stop the monitoring loop while the same container can
+recover. Each row reports the number successfully sampled in
+`container_metrics_available_containers`. A container is counted only after all
+required cgroup files (`cpu.stat`, `memory.current`, `memory.stat`, `io.stat`,
+and `pids.current`) have been read successfully. An unavailable container
+contributes nothing to that iteration; other available containers and any PID
+targets continue to contribute normally. If every selected container is
+unavailable, the initialized container fields remain zero and the availability
+count is zero, distinguishing missing container telemetry from a complete
+zero-usage sample.
+
+The potentially recoverable states include `restarting`, `exited`, `created`,
+and `paused`; a temporary Docker communication failure is recorded as
+`unknown`. After a failed sample, SecBench clears the cached cgroup path so the
+same container ID can resolve its new cgroup after recovery. Its first recovered
+CPU percentage is zero while a new counter baseline is established; the other
+successfully read values are still reported. A removed, `removing`, or `dead`
+target cannot recover with the same identity, so the experiment stops with
+`exit_status=-1`, `terminated=False`, and an `err_out` value that identifies the
+container and reason.
+
+When `save_to_file=True`, every failed container in every affected iteration is
+appended as one JSON object to
+`container_unavailable-<analysis_id>.jsonl`. Simultaneous failures therefore
+produce separate records with the same sample timestamp. This recovery behavior
+applies to `benchmark_targets()`; secure Docker/gVisor execution uses its
+separate collector. Target selection is strict: if any requested PID is invalid
+or inaccessible, SecBench rejects the complete call before monitoring starts
+instead of silently monitoring a subset.
 
 ### 5. Monitor the whole system
 ```python
@@ -382,21 +408,42 @@ through command monitoring. Target and system modes do not create this
 execution-metadata file because SecBench does not launch their monitored targets.
 For example:
 ```csv
-sample_milliseconds,cpu_percentages,memory_values_rss,memory_values_pss,container_metrics_memory_current,container_metrics_memory_anon,aggregated_metrics_memory_total_estimate
-1722880000100,2.4,104857600,94371840,209715200,157286400,304087040
-1722880000200,2.6,105906176,95420416,210763776,158334976,306184192
+sample_milliseconds,cpu_percentages,memory_values_rss,memory_values_pss,container_metrics_available_containers,container_metrics_memory_current,container_metrics_memory_anon,aggregated_metrics_memory_total_estimate
+1722880000100,2.4,104857600,94371840,2,209715200,157286400,304087040
+1722880000200,2.6,105906176,95420416,1,104857600,78643200,200278016
 ```
+
+In the second row, only one of the two selected containers produced a complete
+sample. Its values are still combined with the PID contribution; the unavailable
+container contributes nothing to that row.
 
 The target-monitoring and secure-container names follow cgroup v2 directly:
 
 | Result field | Source and meaning |
 |---|---|
+| `container_metrics_available_containers` | Number of selected containers whose complete cgroup sample succeeded in this iteration |
 | `container_metrics_user_seconds` / `container_cpu_user_seconds` | `cpu.stat[user_usec]`, cumulative container user CPU time in seconds |
 | `container_metrics_system_seconds` / `container_cpu_system_seconds` | `cpu.stat[system_usec]`, cumulative container system CPU time in seconds |
 | `container_metrics_memory_current` | `memory.current`, memory currently charged to the selected cgroups |
 | `container_metrics_memory_anon` | `memory.stat[anon]`, anonymous memory |
 | `container_metrics_memory_file` | `memory.stat[file]`, filesystem-backed/file-cache memory |
 | `container_metrics_memory_swap` | `memory.swap.current`, current swap usage |
+
+### Container availability event file
+
+Target monitoring creates
+`results-<analysis_id>/container_unavailable-<analysis_id>.jsonl` only when
+`save_to_file=True` and at least one container sample fails. Each line is an
+independent event:
+
+```json
+{"sample_milliseconds":1722880000200,"container_id":"abc123","container_name":"worker-1","status":"restarting","reason":"cgroup_unavailable","error":"Cannot collect cgroup-v2 telemetry for container abc123: missing required files: cpu.stat"}
+```
+
+The `status` is the Docker state observed after the cgroup failure. The `reason`
+distinguishes a temporary cgroup failure, temporary Docker unavailability,
+permanent container state, or removal. JSONL is append-only, so an extended
+outage produces one event per container per failed iteration.
 
 Cgroup v2 does not expose container virtual-memory size, so there is no
 container VMS field. Secure Docker/gVisor execution uses the same definitions

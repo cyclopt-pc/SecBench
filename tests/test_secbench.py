@@ -206,6 +206,16 @@ class TestBenchmarkTargets:
         ):
             bm.benchmark_targets()
 
+    def test_pid_wait_stops_when_container_collector_reports_failure(self, secbench_env):
+        bm = SecBench(
+            interval=0.05,
+            save_to_file=False,
+            cwd=str(secbench_env["tmp_path"]),
+        )
+        bm.shared_process_dict = {"exit_status": -1}
+
+        assert bm._wait_for_pid_exit([os.getpid()]) is False
+
     def test_attach_to_cpu_intensive_pid(self, secbench_env, workloads_dir):
         tmp_path = secbench_env["tmp_path"]
         bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
@@ -419,6 +429,20 @@ class TestCSVExport:
             csv_file.write("sample_milliseconds\n")
 
         with pytest.raises(FileExistsError, match="existing-run"):
+            bm._require_new_analysis_output()
+
+    def test_existing_container_unavailable_log_is_rejected(self, tmp_path):
+        bm = SecBench(save_to_file=True, cwd=str(tmp_path))
+        bm._configure_analysis("existing-events")
+        os.makedirs(bm.results_folder_path)
+        event_path = os.path.join(
+            bm.results_folder_path,
+            "container_unavailable-existing-events.jsonl",
+        )
+        with open(event_path, "w", encoding="utf-8") as event_file:
+            event_file.write("{}\n")
+
+        with pytest.raises(FileExistsError, match="existing-events"):
             bm._require_new_analysis_output()
 
     def test_csv_created_with_headers(self, secbench_env, workloads_dir):

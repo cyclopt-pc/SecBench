@@ -4,6 +4,7 @@ from collections import deque
 import csv
 from io import StringIO
 from types import SimpleNamespace
+import json
 
 import pytest
 
@@ -35,6 +36,43 @@ def _plain_shared_metrics(benchmark):
         "skip_benchmarking": False,
     })
     return metrics
+
+
+def _container_tick(cpu_percent=5.0, memory_current=100):
+    return {
+        "cpu_percent": cpu_percent,
+        "user_seconds": 1.0,
+        "system_seconds": 0.5,
+        "memory_current": memory_current,
+        "memory_anon": 80,
+        "memory_file": 20,
+        "memory_swap": 0,
+        "memory_active_anon": 0,
+        "memory_inactive_anon": 0,
+        "memory_active_file": 0,
+        "memory_inactive_file": 0,
+        "memory_pgfault": 0,
+        "memory_pgmajfault": 0,
+        "io_read_bytes": 10,
+        "io_write_bytes": 20,
+        "io_read_operations": 1,
+        "io_write_operations": 2,
+        "tasks_current": 3,
+    }
+
+
+def _collect_iterations(benchmark, monkeypatch, containers, iterations):
+    benchmark.shared_process_dict = _plain_shared_metrics(benchmark)
+    checks = 0
+
+    def target_exited():
+        nonlocal checks
+        checks += 1
+        return checks > iterations
+
+    monkeypatch.setattr(benchmark, "_target_process_exited", target_exited)
+    monkeypatch.setattr("secbench.secbench.time.sleep", lambda seconds: None)
+    benchmark.collect_hardware_usage(target_containers=containers)
 
 
 def test_target_fields_are_conditionally_initialized(tmp_path):
@@ -171,6 +209,35 @@ def test_container_tick_resolves_rootless_cgroup_from_container_pid(tmp_path, mo
     assert state["collector_health"]["status"] == "healthy"
     assert state["collector_health"]["container_pid"] == 321
     assert metrics["memory_current"] == 10
+    assert metrics["cpu_percent"] == 0.0
+
+
+def test_container_tick_required_read_failure_is_not_reported_as_zero(tmp_path, monkeypatch):
+    benchmark = _secbench(tmp_path)
+    cgroup_path = "/test/cgroup"
+    files = {
+        f"{cgroup_path}/cpu.stat": "usage_usec 1\nuser_usec 1\nsystem_usec 0\n",
+        "/proc/stat": "cpu  1 0 1 8\n",
+    }
+
+    def fake_open(path, *args, **kwargs):
+        del args, kwargs
+        if path not in files:
+            raise FileNotFoundError(path)
+        return StringIO(files[path])
+
+    monkeypatch.setattr("builtins.open", fake_open)
+    monkeypatch.setattr(
+        "secbench.utils.docker_manager.os.path.exists",
+        lambda path: True,
+    )
+    container = SimpleNamespace(id="abc", attrs={"HostConfig": {}})
+
+    with pytest.raises(CgroupTelemetryError, match="memory.current"):
+        benchmark.sample_container_tick(
+            container,
+            {"cgroup_path": cgroup_path},
+        )
 
 
 def test_container_tick_rejects_missing_cgroup_instead_of_returning_zeroes(tmp_path, monkeypatch):
@@ -180,6 +247,157 @@ def test_container_tick_rejects_missing_cgroup_instead_of_returning_zeroes(tmp_p
 
     with pytest.raises(CgroupTelemetryError, match="Cannot collect cgroup-v2 telemetry"):
         benchmark.sample_container_tick(container)
+
+
+def test_target_collection_counts_only_successful_containers(tmp_path, monkeypatch):
+    benchmark = _secbench(tmp_path)
+    available = SimpleNamespace(id="available", name="available")
+    unavailable = SimpleNamespace(id="unavailable", name="unavailable")
+
+    def sample(container, previous_state):
+        del previous_state
+        if container is unavailable:
+            raise CgroupTelemetryError("temporarily unavailable")
+        return _container_tick(), {"cgroup_path": "/available"}
+
+    recorded = []
+    monkeypatch.setattr(benchmark, "sample_container_tick", sample)
+    monkeypatch.setattr(
+        benchmark,
+        "_record_unavailable_container",
+        lambda container, timestamp, error: recorded.append(
+            (container.id, timestamp, str(error))
+        ) or (False, "temporary"),
+    )
+
+    _collect_iterations(benchmark, monkeypatch, [available, unavailable], 1)
+
+    sample_result = benchmark.shared_process_dict["container_metrics"][0]
+    assert sample_result["available_containers"] == 1
+    assert sample_result["memory_current"] == 100
+    assert len(recorded) == 1
+
+
+def test_target_collection_keeps_initialized_zeroes_when_all_are_unavailable(
+    tmp_path, monkeypatch
+):
+    benchmark = _secbench(tmp_path)
+    containers = [
+        SimpleNamespace(id="one", name="one"),
+        SimpleNamespace(id="two", name="two"),
+    ]
+    monkeypatch.setattr(
+        benchmark,
+        "sample_container_tick",
+        lambda container, previous_state: (_ for _ in ()).throw(
+            CgroupTelemetryError(f"{container.id} unavailable")
+        ),
+    )
+    failures = []
+    monkeypatch.setattr(
+        benchmark,
+        "_record_unavailable_container",
+        lambda container, timestamp, error: failures.append(container.id)
+        or (False, "temporary"),
+    )
+
+    _collect_iterations(benchmark, monkeypatch, containers, 1)
+
+    sample_result = benchmark.shared_process_dict["container_metrics"][0]
+    assert sample_result["available_containers"] == 0
+    assert sample_result["cpu_percent"] == 0.0
+    assert sample_result["memory_current"] == 0
+    assert failures == ["one", "two"]
+
+
+def test_target_collection_clears_failed_state_before_recovery(tmp_path, monkeypatch):
+    benchmark = _secbench(tmp_path)
+    container = SimpleNamespace(id="worker", name="worker")
+    previous_states = []
+
+    def sample(container_obj, previous_state):
+        del container_obj
+        previous_states.append(previous_state)
+        if len(previous_states) == 1:
+            raise CgroupTelemetryError("restart")
+        return _container_tick(cpu_percent=0.0), {"cgroup_path": "/new"}
+
+    monkeypatch.setattr(benchmark, "sample_container_tick", sample)
+    monkeypatch.setattr(
+        benchmark,
+        "_record_unavailable_container",
+        lambda container_obj, timestamp, error: (False, "restarting"),
+    )
+
+    _collect_iterations(benchmark, monkeypatch, [container], 2)
+
+    assert previous_states == [None, None]
+    samples = benchmark.shared_process_dict["container_metrics"]
+    assert [sample["available_containers"] for sample in samples] == [0, 1]
+    assert samples[1]["cpu_percent"] == 0.0
+
+
+def test_unavailable_event_is_appended_and_removed_is_permanent(tmp_path):
+    benchmark = SecBench(interval=0.01, cwd=str(tmp_path), save_to_file=True)
+    benchmark._configure_analysis("availability")
+
+    class NotFound(Exception):
+        pass
+
+    container = SimpleNamespace(
+        id="abc",
+        name="worker",
+        reload=lambda: (_ for _ in ()).throw(NotFound("gone")),
+    )
+    permanent, description = benchmark._record_unavailable_container(
+        container,
+        1234,
+        CgroupTelemetryError("missing cgroup"),
+    )
+
+    event_path = (
+        tmp_path
+        / "results-availability"
+        / "container_unavailable-availability.jsonl"
+    )
+    event = json.loads(event_path.read_text(encoding="utf-8"))
+    assert permanent is True
+    assert "worker" in description
+    assert event == {
+        "sample_milliseconds": 1234,
+        "container_id": "abc",
+        "container_name": "worker",
+        "status": "removed",
+        "reason": "container_removed",
+        "error": "missing cgroup",
+    }
+
+
+def test_permanent_container_loss_sets_error_and_stops_collection(tmp_path, monkeypatch):
+    benchmark = _secbench(tmp_path)
+    container = SimpleNamespace(id="gone", name="worker")
+    monkeypatch.setattr(
+        benchmark,
+        "sample_container_tick",
+        lambda container_obj, previous_state: (_ for _ in ()).throw(
+            CgroupTelemetryError("missing")
+        ),
+    )
+    monkeypatch.setattr(
+        benchmark,
+        "_record_unavailable_container",
+        lambda container_obj, timestamp, error: (
+            True,
+            "worker (gone): container_removed (removed)",
+        ),
+    )
+
+    _collect_iterations(benchmark, monkeypatch, [container], 10)
+
+    assert benchmark.shared_process_dict["exit_status"] == -1
+    assert benchmark.shared_process_dict["terminated"] is False
+    assert "worker (gone)" in benchmark.shared_process_dict["err_out"]
+    assert len(benchmark.shared_process_dict["container_metrics"]) == 1
 
 
 def test_secure_collector_uses_same_memory_definitions(tmp_path, monkeypatch):
@@ -327,6 +545,7 @@ def test_target_dicts_round_trip_through_live_csv(tmp_path):
     metrics = benchmark._init_metrics(include_container_metrics=True)
     metrics["sample_milliseconds"].append(1234)
     metrics["container_metrics"].append({
+        "available_containers": 1,
         "cpu_percent": 10.5,
         "memory_current": 500,
         "memory_anon": 300,
@@ -342,6 +561,7 @@ def test_target_dicts_round_trip_through_live_csv(tmp_path):
     raw = benchmark.get_raw_results()
 
     assert raw["container_metrics"] == [{
+        "available_containers": 1,
         "cpu_percent": 10.5,
         "memory_current": 500,
         "memory_anon": 300,
