@@ -527,7 +527,11 @@ def run_interval(interval_ms, duration, warmup):
             interval_ms, duration, targets, workload
         )
 
-        csv_path = output_dir / "results" / "live_metrics.csv"
+        csv_path = (
+            output_dir
+            / f"results-{output_dir.name}"
+            / f"live_metrics-{output_dir.name}.csv"
+        )
         validate_columns(
             str(csv_path),
             required=(

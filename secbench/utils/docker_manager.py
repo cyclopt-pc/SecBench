@@ -35,6 +35,7 @@ import threading
 import queue
 import csv
 import json
+import re
 try:
     import docker
 except ImportError:
@@ -304,6 +305,26 @@ class DockerManager:
         self.cpu_limit = cpu_limit
         self.mem_limit = mem_limit
 
+    @staticmethod
+    def _validate_secure_language_version(language, language_version):
+        """Reject Python secure images that cannot install SecBench's dependencies."""
+        if str(language).lower() != "python":
+            return
+
+        match = re.match(r"^(\d+)\.(\d+)(?:[.-]|$)", str(language_version))
+        if match is None:
+            raise ValueError(
+                "Python secure execution requires an explicit Python version "
+                "in the form '3.9' or '3.9-slim'."
+            )
+
+        version = tuple(int(part) for part in match.groups())
+        if version < (3, 9):
+            raise ValueError(
+                f"Python {language_version} is not supported for secure execution; "
+                "SecBench's container dependencies require Python 3.9 or newer."
+            )
+
     def create_dockerfile(self, output_file_path, language,
                           language_version, paths=None, env_variables=None, dockerfile_name='Dockerfile'):
         """
@@ -313,7 +334,8 @@ class DockerManager:
             output_file_path (str): The path where the generated Dockerfile will be saved.
             paths (list, optional): A list of dictionaries containing source and target paths.
                 Defaults to [{"source": "secbench", "target": "."}]
-            python_version (str): The version of Python to use. Defaults to '3.8'.
+            language_version (str): The language image version. Python secure
+              execution requires Python 3.9 or newer.
             env_variables (dict, optional): Environment variables for the Dockerfile.
                 Defaults to empty dict.
             dockerfile_name (str): Name of the Dockerfile. Defaults to 'Dockerfile'.
@@ -322,6 +344,7 @@ class DockerManager:
             str: The path to the created Dockerfile.
         """
 
+        self._validate_secure_language_version(language, language_version)
         print(f'Creating Dockerfile for {language} version {language_version} ...')
 
         if paths is None:
@@ -365,7 +388,7 @@ class DockerManager:
         image, build_logs = client.images.build(
             path=self.root_folder_path,
             dockerfile=dockerfile_path,
-            tag=f'raise-exp-{experiment_id}',
+            tag=f'secbench-exp-{experiment_id}',
             forcerm=True,
             quiet=True
         )
@@ -432,7 +455,8 @@ class DockerManager:
             container (docker.models.containers.Container): The Docker container to monitor.
             interval (float): Sampling interval in seconds (default 0.1 = 100ms).
             stop_event (threading.Event): Optional event to signal when to stop.
-            output_folder (str, optional): Folder where container_metrics.csv and .json are saved.
+            output_folder (str, optional): Run-specific output folder where the
+              ID-qualified container metrics CSV is saved.
             save_to_file (bool): Whether to save CSV/JSON metric files to local disk (default: True).
 
         Returns:
@@ -678,7 +702,10 @@ class DockerManager:
                     if streaming_mode and hasattr(self, "_send_metrics_to_AMQP"):
                         connection, channel = self._send_metrics_to_AMQP(connection, channel, metrics, amqp_buffer)
                     if save_to_file and output_folder:
-                        csv_path = os.path.join(output_folder, "container_metrics.csv")
+                        csv_path = os.path.join(
+                            output_folder,
+                            f"container_metrics-{self.analysis_id}.csv",
+                        )
                         save_csv(metrics, csv_path, append=True, start_idx=0)
                         metrics = self._init_container_metrics()
                     last_data_exportation = time.time()
@@ -713,7 +740,10 @@ class DockerManager:
                 pass
 
         if save_to_file and output_folder:
-            csv_path = os.path.join(output_folder, "container_metrics.csv")
+            csv_path = os.path.join(
+                output_folder,
+                f"container_metrics-{self.analysis_id}.csv",
+            )
             save_csv(metrics, csv_path, append=True, start_idx=0)
 
         return metrics
@@ -931,18 +961,18 @@ class DockerManager:
         if not folder_name:
             folder_name = 'code_runner'
 
-        print(f"Running container container_raise_{experiment_id} with {self.cpu_limit} CPUs" +
+        print(f"Running container secbench-{experiment_id} with {self.cpu_limit} CPUs" +
               f" and {self.mem_limit}b of RAM...")
 
         container = client.containers.run(
             image=image.id,
-            name=f"container_raise_{experiment_id}",
+            name=f"secbench-{experiment_id}",
             detach=True,
             mounts=[
                 {
                     'Type': 'bind',
                     'Source': output_folder,
-                    'Target': f'/workspace/{folder_name}/results',
+                    'Target': f'/workspace/{folder_name}/results-{experiment_id}',
                     "ReadOnly": False
                 },
             ],

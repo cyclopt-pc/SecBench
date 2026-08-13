@@ -296,6 +296,7 @@ def test_secure_csv_exports_cpu_user_and_system_seconds(tmp_path):
 
 def test_hybrid_dicts_round_trip_through_live_csv(tmp_path):
     benchmark = _secbench(tmp_path)
+    benchmark._configure_analysis("hybrid_round_trip")
     metrics = benchmark._init_metrics(include_container_metrics=True)
     metrics["sample_milliseconds"].append(1234)
     metrics["container_metrics"].append({

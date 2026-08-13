@@ -379,18 +379,50 @@ class TestPlotStatistics:
 
 
 class TestCSVExport:
+    @pytest.mark.parametrize("analysis_id", ["bad id", "../escape", "-leading"])
+    def test_invalid_analysis_id_is_rejected(self, tmp_path, analysis_id):
+        bm = SecBench(save_to_file=True, cwd=str(tmp_path))
+
+        with pytest.raises(ValueError, match="analysis_id"):
+            bm._configure_analysis(analysis_id)
+
+    def test_generated_analysis_ids_create_distinct_id_qualified_paths(self, tmp_path):
+        first = SecBench(save_to_file=True, cwd=str(tmp_path))
+        second = SecBench(save_to_file=True, cwd=str(tmp_path))
+        first._configure_analysis()
+        second._configure_analysis()
+
+        assert first.analysis_id != second.analysis_id
+        assert first.results_folder_path != second.results_folder_path
+        assert first.results_folder_path.endswith(f"results-{first.analysis_id}")
+
+    def test_existing_analysis_output_is_rejected(self, tmp_path):
+        bm = SecBench(save_to_file=True, cwd=str(tmp_path))
+        bm._configure_analysis("existing-run")
+        os.makedirs(bm.results_folder_path)
+        csv_path = os.path.join(
+            bm.results_folder_path,
+            "live_metrics-existing-run.csv",
+        )
+        with open(csv_path, "w", encoding="utf-8") as csv_file:
+            csv_file.write("sample_milliseconds\n")
+
+        with pytest.raises(FileExistsError, match="existing-run"):
+            bm._require_new_analysis_output()
+
     def test_csv_created_with_headers(self, secbench_env, workloads_dir):
         tmp_path = secbench_env["tmp_path"]
         bm = SecBench(interval=0.05, save_to_file=True, cwd=str(tmp_path))
         script_path = workloads_dir / "cpu_intensive.py"
         
-        bm.benchmark_command(f"{sys.executable} {script_path}")
-        csv_file = tmp_path / "results" / "live_metrics.csv"
+        bm.benchmark_command(f"{sys.executable} {script_path}", analysis_id="csv_headers")
+        csv_file = tmp_path / "results-csv_headers" / "live_metrics-csv_headers.csv"
         
         assert csv_file.exists()
         with open(csv_file, "r") as f:
             reader = csv.reader(f)
             headers = next(reader)
+            assert "analysis_id" not in headers
             assert "sample_milliseconds" in headers
             assert "cpu_percentages" in headers
 
@@ -399,8 +431,8 @@ class TestCSVExport:
         bm = SecBench(interval=0.05, save_to_file=True, cwd=str(tmp_path))
         script_path = workloads_dir / "cpu_intensive.py"
         
-        bm.benchmark_command(f"{sys.executable} {script_path}")
-        csv_file = tmp_path / "results" / "live_metrics.csv"
+        bm.benchmark_command(f"{sys.executable} {script_path}", analysis_id="csv_rows")
+        csv_file = tmp_path / "results-csv_rows" / "live_metrics-csv_rows.csv"
         
         with open(csv_file, "r") as f:
             reader = csv.reader(f)
@@ -409,15 +441,47 @@ class TestCSVExport:
             assert len(first_data_row) == len(headers)
             assert int(first_data_row[headers.index("sample_milliseconds")]) > 0
 
+    def test_command_writes_execution_metadata_without_changing_csv(
+        self, secbench_env, workloads_dir
+    ):
+        tmp_path = secbench_env["tmp_path"]
+        bm = SecBench(interval=0.05, save_to_file=True, cwd=str(tmp_path))
+        script_path = workloads_dir / "cpu_intensive.py"
+
+        bm.benchmark_command(
+            f"{sys.executable} {script_path}",
+            analysis_id="command-metadata",
+        )
+
+        results_dir = tmp_path / "results-command-metadata"
+        metadata_path = results_dir / "metadata-command-metadata.json"
+        csv_path = results_dir / "live_metrics-command-metadata.csv"
+
+        with metadata_path.open("r", encoding="utf-8") as metadata_file:
+            metadata = json.load(metadata_file)
+        with csv_path.open("r", encoding="utf-8", newline="") as csv_file:
+            headers = next(csv.reader(csv_file))
+
+        assert metadata["exit_status"] == 0
+        assert metadata["terminated"] is False
+        assert metadata["execution_end"] >= metadata["execution_start"]
+        assert "analysis_id" not in headers
+
 
 class TestCSVReload:
+    def test_fresh_instance_requires_analysis_id(self, tmp_path):
+        bm = SecBench(save_to_file=True, cwd=str(tmp_path))
+
+        with pytest.raises(ValueError, match="analysis_id is required"):
+            bm.load_metrics_from_csv()
+
     def test_csv_round_trip(self, secbench_env, workloads_dir):
         tmp_path = secbench_env["tmp_path"]
         bm = SecBench(interval=0.05, save_to_file=True, cwd=str(tmp_path))
         script_path = workloads_dir / "cpu_intensive.py"
         
         # Execute, exporting CSV
-        bm.benchmark_command(f"{sys.executable} {script_path}")
+        bm.benchmark_command(f"{sys.executable} {script_path}", analysis_id="csv_round_trip")
         bm.load_metrics_from_csv()
         stats_orig = bm.get_statistics_basic()
         
@@ -433,7 +497,7 @@ class TestCSVReload:
         bm2.shared_process_dict["terminated"] = bm.shared_process_dict["terminated"]
         bm2.shared_process_dict["skip_benchmarking"] = bm.shared_process_dict["skip_benchmarking"]
         
-        bm2.load_metrics_from_csv()
+        bm2.load_metrics_from_csv(analysis_id="csv_round_trip")
         stats_reloaded = bm2.get_statistics_basic()
         
         assert stats_reloaded["numericals"]["execution_time"] == stats_orig["numericals"]["execution_time"]

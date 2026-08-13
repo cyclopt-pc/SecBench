@@ -140,7 +140,11 @@ scrape_configs:
     bm_B = SecBench(interval=1.0, cwd=cwd_B, save_to_file=True)
     
     def run_hybrid():
-        bm_B.benchmark_hybrid(pids=[], containers=[prom_name, cadvisor_name, ne_name])
+        bm_B.benchmark_hybrid(
+            pids=[],
+            containers=[prom_name, cadvisor_name, ne_name],
+            analysis_id=os.path.basename(os.path.normpath(cwd_B)),
+        )
         
     import multiprocessing
     secbench_proc = multiprocessing.Process(target=run_hybrid)

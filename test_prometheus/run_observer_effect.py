@@ -55,10 +55,12 @@ STACK_NAMES = [PROMETHEUS_NAME, CADVISOR_NAME, NODE_EXPORTER_NAME]
 
 def run_observer(output_dir: str, duration: float) -> None:
     observer = SecBench(interval=1.0, cwd=output_dir, save_to_file=True)
+    analysis_id = Path(output_dir).name
     observer.benchmark_hybrid(
         pids=[],
         containers=STACK_NAMES,
         duration=duration,
+        analysis_id=analysis_id,
     )
 
 
@@ -458,7 +460,11 @@ def run_replicate(run_number: int, duration: float, warmup: float) -> dict:
             output_dir, prometheus_results
         )
 
-        csv_file = output_dir / "results" / "live_metrics.csv"
+        csv_file = (
+            output_dir
+            / f"results-{output_dir.name}"
+            / f"live_metrics-{output_dir.name}.csv"
+        )
         validate_columns(
             str(csv_file),
             required=(

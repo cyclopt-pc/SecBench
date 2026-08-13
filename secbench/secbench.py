@@ -25,6 +25,8 @@ import time
 import math
 import json
 import csv
+import re
+import uuid
 import pika
 
 try:
@@ -76,6 +78,8 @@ class SecBench(DockerManager):
         self.streaming_mode = streaming_mode
         self.amqp_url = None
         self.queue_name = None
+        self.analysis_id = None
+        self.results_folder_path = None
         self.is_docker_exec = (execution_environment in ('docker', 'docker-gvisor')) or (not ishost)
 
         # Detect GPU availability once at construction time
@@ -91,6 +95,43 @@ class SecBench(DockerManager):
         # Store Docker configuration without connecting to the daemon.  Host-only
         # modes must work on systems where Docker is not installed or running.
         super().__init__(root_folder_path, execution_environment, cpu_limit, mem_limit)
+
+    def _configure_analysis(self, analysis_id=None):
+        """Select a filesystem- and Docker-safe identifier for one benchmark run."""
+        if analysis_id is None:
+            analysis_id = f"run-{int(time.time() * 1000)}-{uuid.uuid4().hex[:8]}"
+        analysis_id = str(analysis_id)
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", analysis_id):
+            raise ValueError(
+                "analysis_id must start with a letter or number and contain only "
+                "letters, numbers, '.', '_' or '-'."
+            )
+        self.analysis_id = analysis_id
+        self.results_folder_path = os.path.join(self.cwd, f"results-{analysis_id}")
+        return analysis_id
+
+    def _require_new_analysis_output(self, include_container=False):
+        """Refuse an ID whose output files already belong to an earlier run."""
+        if not self.save_to_file:
+            return
+        filenames = [
+            f"live_metrics-{self.analysis_id}.csv",
+            f"statistics-{self.analysis_id}.json",
+            f"metadata-{self.analysis_id}.json",
+        ]
+        if include_container:
+            filenames.append(f"container_metrics-{self.analysis_id}.csv")
+        existing = [
+            os.path.join(self.results_folder_path, filename)
+            for filename in filenames
+            if os.path.exists(os.path.join(self.results_folder_path, filename))
+        ]
+        if existing:
+            raise FileExistsError(
+                f"analysis_id '{self.analysis_id}' already has output; "
+                "choose another analysis_id. Existing file(s): "
+                + ", ".join(existing)
+            )
 
     def _init_shared_dict(self):
         # TODO: Remove unecessary values
@@ -252,8 +293,8 @@ class SecBench(DockerManager):
 
         return success, command
 
-    def benchmark_script_docker(self, analysis_id, language, language_version,
-                                main_script, requirements_file, env_vars=None):
+    def _benchmark_script_docker(self, analysis_id, language, language_version,
+                                 main_script, requirements_file, env_vars=None):
         """
         Benchmark a script within a Docker container.
 
@@ -267,10 +308,13 @@ class SecBench(DockerManager):
             with respect to self.cwd.
 
         Returns:
-            tuple: (dockerfile_path, results_folder_path, container_logs, container_metrics)
+            tuple: (run_success, dockerfile_path, results_folder_path,
+              container_logs, container_metrics)
         """
 
         self.is_docker_exec = True
+        self._validate_secure_language_version(language, language_version)
+        self._require_new_analysis_output(include_container=True)
         if env_vars is None:
             env_vars = {}
 
@@ -291,7 +335,7 @@ class SecBench(DockerManager):
             'EXPERIMENT_WORKDIR': f'./{execution_folder_name}/',
             'REQUIREMENTS_FILE': f'./{execution_folder_name}/{os.path.basename(requirements_file)}',
             'EXPERIMENT_FILE': f'./{execution_folder_name}/{os.path.basename(main_script)}',
-            'RESULTS_FOLDER': f'./{execution_folder_name}/results',
+            'RESULTS_FOLDER': f'./{execution_folder_name}/results-{analysis_id}',
             'LANGUAGE': language,
             'PROCESS_TIMEOUT': str(self.process_timeout),
             'PROCESS_WARNING_TIMEOUT': str(self.process_warning_timeout)
@@ -323,7 +367,7 @@ class SecBench(DockerManager):
                 if container is not None:
                     self.remove_docker_container(container)
                 else:
-                    container_name = f"container_raise_{analysis_id}"
+                    container_name = f"secbench-{analysis_id}"
                     container_obj = client.containers.get(container_name)
                     self.remove_docker_container(container_obj)
             except Exception:
@@ -332,21 +376,50 @@ class SecBench(DockerManager):
 
         return run_success, dockerfile_path, results_folder_path, container_logs, container_metrics
 
-    def benchmark_script(self, language, main_script, requirements_file, env_vars=None):
+    def benchmark_script(self, language, main_script, requirements_file, env_vars=None,
+                         analysis_id=None, language_version=None):
         """
-        Benchmarks a Python 3 script by creating a virtual environment,
-        installing the required packages, and executing the script or
-        benchmarks a node.js script by installing the required dependencies,
-        and executing the script and same for R.
+        Benchmark a Python, Node.js, or R script in the configured execution
+        environment. Host mode installs the workload dependencies locally;
+        Docker and gVisor modes build and run a container.
 
         Args:
             language (str): The name of the language the main script is written.
             main_script (str): The path to the main script to be benchmarked.
             requirements_file (str, optional): The path to the requirements-dependencies  file.
+            env_vars (dict, optional): Environment variables for the workload.
+            analysis_id (str, optional): Run identifier used in output paths.
+              A unique identifier is generated when omitted.
+            language_version (str, optional): Container language image version;
+              required for Docker and gVisor execution.
 
         Returns:
-            dict: A dictionary containing the results of the benchmark.
+            dict: Host benchmark results.
+            tuple: Docker/gVisor execution status, generated Dockerfile path,
+              results folder, container logs, and final in-memory metric chunk.
         """
+
+        if self.execution_environment != 'host':
+            analysis_id = self._configure_analysis(analysis_id)
+            missing = []
+            if not language_version:
+                missing.append('language_version')
+            if missing:
+                raise ValueError(
+                    f"{', '.join(missing)} required when execution_environment "
+                    f"is '{self.execution_environment}'."
+                )
+            return self._benchmark_script_docker(
+                analysis_id=analysis_id,
+                language=language,
+                language_version=language_version,
+                main_script=main_script,
+                requirements_file=requirements_file,
+                env_vars=env_vars,
+            )
+
+        analysis_id = self._configure_analysis(analysis_id)
+        self._require_new_analysis_output()
 
         success = False
         results = {'exit_status': -1}
@@ -383,7 +456,7 @@ class SecBench(DockerManager):
         elif command is None:
             self.shared_process_dict['err_out'] = "Command is NONE"
         else:
-            results = self.benchmark_command(command, env_vars)
+            results = self.benchmark_command(command, env_vars, analysis_id=analysis_id)
 
         if language == 'python':
             venv_installer.remove_venv()
@@ -400,12 +473,15 @@ class SecBench(DockerManager):
                 os.remove(Rprofile_path)
         return results
 
-    def benchmark_command(self, command, env_vars=None):
+    def benchmark_command(self, command, env_vars=None, analysis_id=None):
         """
         Benchmark a shell command by monitoring its hardware usage and execution metrics.
 
         Args:
             command (str): The shell command to benchmark, e.g. 'python3 script.py'
+            env_vars (dict, optional): Environment variables for the command.
+            analysis_id (str, optional): Run identifier used in output paths.
+              A unique identifier is generated when omitted.
 
         Returns:
             dict: Raw results containing hardware metrics, execution timing, process status,
@@ -415,6 +491,8 @@ class SecBench(DockerManager):
             Exception: Any non-timeout related exceptions during execution
         """
 
+        self._configure_analysis(analysis_id)
+        self._require_new_analysis_output()
         if env_vars is None:
             env_vars = {}
 
@@ -503,6 +581,9 @@ class SecBench(DockerManager):
 
         print("Monitoring processes finished")
 
+        if self.save_to_file and not self.is_docker_exec:
+            self._export_metadata_json()
+
         return self.get_raw_results()
 
     @staticmethod
@@ -557,7 +638,7 @@ class SecBench(DockerManager):
 
         return "forced" if forced else "graceful"
 
-    def benchmark_pids(self, pids):
+    def benchmark_pids(self, pids, analysis_id=None):
         """
         Benchmark externally-running processes by attaching to their PIDs.
 
@@ -571,10 +652,14 @@ class SecBench(DockerManager):
 
         Args:
             pids (list[int]): List of process IDs to monitor.
+            analysis_id (str, optional): Run identifier used in output paths.
+              A unique identifier is generated when omitted.
 
         Returns:
             dict: Raw results containing hardware metrics and monitoring data.
         """
+        self._configure_analysis(analysis_id)
+        self._require_new_analysis_output()
         self._setup_secbench()
         self._init_shared_dict()
 
@@ -634,7 +719,7 @@ class SecBench(DockerManager):
 
         return self.get_raw_results()
 
-    def benchmark_system(self):
+    def benchmark_system(self, analysis_id=None):
         """
         Monitor whole-system hardware usage with no target process.
 
@@ -642,9 +727,15 @@ class SecBench(DockerManager):
         No process is launched or attached. Runs indefinitely until the user
         presses Ctrl+C, at which point results are returned.
 
+        Args:
+            analysis_id (str, optional): Run identifier used in output paths.
+              A unique identifier is generated when omitted.
+
         Returns:
             dict: Raw results containing system-wide metrics.
         """
+        self._configure_analysis(analysis_id)
+        self._require_new_analysis_output()
         self._setup_secbench()
         self._init_shared_dict()
 
@@ -680,7 +771,8 @@ class SecBench(DockerManager):
         print("System monitoring finished")
         return self.get_raw_results()
 
-    def benchmark_hybrid(self, pids=None, containers=None, duration=None):
+    def benchmark_hybrid(self, pids=None, containers=None, duration=None,
+                         analysis_id=None):
         """
         Benchmark host processes (PIDs) and Docker containers concurrently inside a single sampling loop.
 
@@ -693,11 +785,15 @@ class SecBench(DockerManager):
             duration (float, optional): Stop after this many seconds and flush
                 pending output. By default, PID monitoring ends when a root PID
                 exits and container-only monitoring ends on Ctrl+C.
+            analysis_id (str, optional): Run identifier used in output paths.
+              A unique identifier is generated when omitted.
 
         Returns:
             dict: Raw process/system results plus container and compatible aggregate
                 metrics when at least one container is available.
         """
+        self._configure_analysis(analysis_id)
+        self._require_new_analysis_output()
         if pids is None:
             pids = []
         if containers is None:
@@ -1842,7 +1938,9 @@ class SecBench(DockerManager):
         ''' Setup the SecBench environment '''
 
         print('Setting up the SecBench environment')
-        os.makedirs(os.path.join(self.cwd, 'results'), exist_ok=True)
+        if self.analysis_id is None:
+            self._configure_analysis()
+        os.makedirs(self.results_folder_path, exist_ok=True)
 
     def _read_io(self, p):
         """
@@ -1957,15 +2055,25 @@ class SecBench(DockerManager):
                 "std_out", "err_out", "terminated", "skip_benchmarking"]
 
         metadata_dict = {key: self.shared_process_dict[key] for key in keys}
-
         return metadata_dict
+
+    def _export_metadata_json(self):
+        """Write execution metadata for the current host-launched workload."""
+        metadata_path = os.path.join(
+            self.results_folder_path,
+            f"metadata-{self.analysis_id}.json",
+        )
+        os.makedirs(self.results_folder_path, exist_ok=True)
+        with open(metadata_path, "w", encoding="utf-8") as metadata_file:
+            json.dump(self.get_metadata(), metadata_file, indent=4)
 
     def _export_live_csv(self, metrics):
         """
         Export monitoring data to a CSV file.
 
         Takes a metrics dict (same structure as shared_process_dict, with deque/list values)
-        and appends the data as flat CSV rows to '{self.cwd}/results/live_metrics.csv'.
+        and appends the data as flat CSV rows to the current run's
+        ``results-<analysis_id>/live_metrics-<analysis_id>.csv`` file.
         If the CSV file does not exist, it is created with a header row.
 
         Keys are discovered dynamically from the metrics dict.
@@ -1975,8 +2083,13 @@ class SecBench(DockerManager):
         Args:
             metrics (dict): Dict of {key: deque/list} pairs with the monitoring data to write.
         """
-        csv_path = os.path.join(self.cwd, 'results', 'live_metrics.csv')
-        os.makedirs(os.path.join(self.cwd, 'results'), exist_ok=True)
+        if self.analysis_id is None:
+            self._configure_analysis()
+        csv_path = os.path.join(
+            self.results_folder_path,
+            f'live_metrics-{self.analysis_id}.csv',
+        )
+        os.makedirs(self.results_folder_path, exist_ok=True)
 
         # Use sample_milliseconds to determine row count
         samples = list(metrics.get("sample_milliseconds", []))
@@ -2043,11 +2156,23 @@ class SecBench(DockerManager):
                         row.append(json.dumps(data[i]))
                 writer.writerow(row)
 
-    def load_metrics_from_csv(self):
+    def load_metrics_from_csv(self, analysis_id=None):
         """
-        Reconstruct self.shared_process_dict from live_metrics.csv.
+        Reconstruct ``shared_process_dict`` from a run-qualified live CSV.
+
+        Pass ``analysis_id`` when loading through a fresh SecBench instance.
+        After a benchmark call, the instance already retains its current ID.
         """
-        csv_path = os.path.join(self.cwd, 'results', 'live_metrics.csv')
+        if analysis_id is not None:
+            self._configure_analysis(analysis_id)
+        elif self.analysis_id is None:
+            raise ValueError(
+                "analysis_id is required when no benchmark run is configured"
+            )
+        csv_path = os.path.join(
+            self.results_folder_path,
+            f'live_metrics-{self.analysis_id}.csv',
+        )
         if not os.path.exists(csv_path):
             return
 
@@ -2269,11 +2394,16 @@ def main() -> None:
         save_to_file=os.getenv('SAVE_TO_FILE', '1') == '1',
         streaming_mode=os.getenv('STREAMING_MODE', '0') == '1'
     )
-    result = bm.benchmark_script(LANGUAGE, EXPERIMENT_FILE, REQUIREMENTS_FILE)
+    result = bm.benchmark_script(
+        LANGUAGE,
+        EXPERIMENT_FILE,
+        REQUIREMENTS_FILE,
+        analysis_id=ANALYSIS_ID,
+    )
     if result.get('exit_status') == -1:
         return
 
-    # Reconstruct metrics from live_metrics.csv to compute statistics
+    # Reconstruct metrics from the run-qualified live CSV to compute statistics
     bm.load_metrics_from_csv()
 
     statistics = bm.get_statistics_basic(with_raw=True)

@@ -193,8 +193,16 @@ def run_secbench() -> dict:
                 f"SecBench monitors exited A={monitor_a.exitcode}, B={monitor_b.exitcode}"
             )
 
-        target_csv = output_a / "results" / "live_metrics.csv"
-        observer_csv = output_b / "results" / "live_metrics.csv"
+        target_csv = (
+            output_a
+            / f"results-{output_a.name}"
+            / f"live_metrics-{output_a.name}.csv"
+        )
+        observer_csv = (
+            output_b
+            / f"results-{output_b.name}"
+            / f"live_metrics-{output_b.name}.csv"
+        )
         validate_columns(
             str(target_csv),
             required=(
@@ -415,7 +423,11 @@ def run_prometheus() -> dict:
         )
         host = cadence_stats(node_samples[0]["samples"]) if node_samples else cadence_stats([])
 
-        observer_csv = PROMETHEUS_OUTPUT / "results" / "live_metrics.csv"
+        observer_csv = (
+            PROMETHEUS_OUTPUT
+            / f"results-{PROMETHEUS_OUTPUT.name}"
+            / f"live_metrics-{PROMETHEUS_OUTPUT.name}.csv"
+        )
         validate_columns(
             str(observer_csv),
             required=(

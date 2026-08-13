@@ -1,14 +1,14 @@
 {% if language == "python" %}
-FROM python:{{ language_version | default("3.8")}}
+FROM python:{{ language_version | default("3.9")}}
 
 {% elif language == "node.js" %}
-FROM python:3.8 AS python_base
+FROM python:3.9-bookworm AS python_base
 FROM node:{{ language_version | default("20") }}
 COPY --from=python_base /usr/local /usr/local
 ENV PATH="/usr/local/bin:${PATH}"
 
 {% elif language == "r" %}
-FROM python:3.8 AS python_base
+FROM python:3.9-bookworm AS python_base
 FROM rocker/r-ver:{{ language_version | default("4.5.2") }}
 COPY --from=python_base /usr/local /usr/local
 ENV PATH="/usr/local/bin:${PATH}"

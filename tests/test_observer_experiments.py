@@ -2,7 +2,10 @@
 
 import csv
 
-from observer_effect_validation.experiment_utils import read_metric_means
+from observer_effect_validation.experiment_utils import (
+    read_metric_means,
+    resolve_live_metrics_path,
+)
 from secbench.secbench import SecBench
 
 
@@ -57,3 +60,21 @@ def test_observer_warmup_is_filtered_by_timestamp(tmp_path):
     assert result["steady_samples"] == 2
     assert result["avg_cpu"] == 30
     assert result["avg_ram_mb"] == 3
+
+
+def test_result_resolver_prefers_run_qualified_layout(tmp_path):
+    run_dir = tmp_path / "replicate"
+    current_csv = run_dir / "results-exp-1" / "live_metrics-exp-1.csv"
+    current_csv.parent.mkdir(parents=True)
+    current_csv.touch()
+
+    assert resolve_live_metrics_path(run_dir) == str(current_csv)
+
+
+def test_result_resolver_keeps_legacy_archives_readable(tmp_path):
+    run_dir = tmp_path / "replicate"
+    legacy_csv = run_dir / "results" / "live_metrics.csv"
+    legacy_csv.parent.mkdir(parents=True)
+    legacy_csv.touch()
+
+    assert resolve_live_metrics_path(run_dir) == str(legacy_csv)

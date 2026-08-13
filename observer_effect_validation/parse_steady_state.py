@@ -1,6 +1,6 @@
 import os
 
-from experiment_utils import read_metric_means
+from experiment_utils import read_metric_means, resolve_live_metrics_path
 
 current_dir = os.path.dirname(os.path.abspath(__file__))
 
@@ -20,8 +20,9 @@ print(f"{'Experiment Configuration':<35} | {'Avg CPU (%)':<11} | {'Avg RAM (MB)'
 print("-"*75)
 
 for name, info in experiments.items():
-    csv_file = os.path.join(current_dir, info["path"], "results", "live_metrics.csv")
-    if not os.path.exists(csv_file):
+    try:
+        csv_file = resolve_live_metrics_path(os.path.join(current_dir, info["path"]))
+    except FileNotFoundError:
         print(f"{info['label']:<35} | {'File not found':<11} | {'-':<12}")
         continue
 

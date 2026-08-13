@@ -1,7 +1,7 @@
 import os
 import numpy as np
 
-from experiment_utils import read_metric_means
+from experiment_utils import read_metric_means, resolve_live_metrics_path
 
 current_dir = os.path.dirname(os.path.abspath(__file__))
 
@@ -18,9 +18,7 @@ num_runs = 6
 
 def parse_run(base_path, run_idx, source="process"):
     path = f"{base_path}_run{run_idx}"
-    csv_file = os.path.join(current_dir, path, "results", "live_metrics.csv")
-    if not os.path.exists(csv_file):
-        raise FileNotFoundError(f"missing canonical replicate: {csv_file}")
+    csv_file = resolve_live_metrics_path(os.path.join(current_dir, path))
     result = read_metric_means(csv_file, source=source)
     return result["avg_cpu"], result["avg_ram_mb"]
 

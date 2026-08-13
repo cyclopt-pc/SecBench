@@ -4,7 +4,7 @@ import re
 import statistics
 import json
 
-from experiment_utils import read_metric_means
+from experiment_utils import read_metric_means, resolve_live_metrics_path
 
 current_dir = os.path.dirname(os.path.abspath(__file__))
 parent_dir = os.path.dirname(current_dir)
@@ -26,14 +26,9 @@ num_runs = 6
 for name, info in experiments.items():
     run_results = []
     for run_index in range(1, num_runs + 1):
-        csv_file = os.path.join(
-            current_dir,
-            f"{info['path']}_run{run_index}",
-            "results",
-            "live_metrics.csv",
+        csv_file = resolve_live_metrics_path(
+            os.path.join(current_dir, f"{info['path']}_run{run_index}")
         )
-        if not os.path.exists(csv_file):
-            raise FileNotFoundError(f"missing canonical replicate: {csv_file}")
         run_results.append(
             read_metric_means(csv_file, source=info.get("source", "process"))
         )

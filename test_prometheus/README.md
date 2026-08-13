@@ -21,7 +21,7 @@ python test_prometheus/run_observer_effect.py
 Each replicate is stored in `results_prometheus_0.1s_runN` and keeps both sides
 of the experiment:
 
-- `results/live_metrics.csv`: SecBench's raw measurements of the monitoring
+- `results-<analysis_id>/live_metrics-<analysis_id>.csv`: SecBench's raw measurements of the monitoring
   stack's observer overhead;
 - `prometheus_query_results.json`: Prometheus's own timestamped query results
   over the complete observed period, including all cAdvisor container CPU and

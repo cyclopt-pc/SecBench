@@ -101,7 +101,11 @@ def main():
 
     print("\nStarting SecBench Hybrid monitoring loop...")
     try:
-        bm.benchmark_hybrid(pids=[orchestrator_pid], containers=workers)
+        bm.benchmark_hybrid(
+            pids=[orchestrator_pid],
+            containers=workers,
+            analysis_id="exp-2",
+        )
     except KeyboardInterrupt:
         print("\nMonitoring interrupted by user.")
     finally:

@@ -26,7 +26,12 @@ def run_secbench_A(pids, container_names, cwd, interval, duration):
     from secbench import SecBench
     print(f"[SecBench A] Starting monitor (interval={interval}s)...")
     bm_A = SecBench(interval=interval, cwd=cwd, save_to_file=True)
-    bm_A.benchmark_hybrid(pids=pids, containers=container_names, duration=duration)
+    bm_A.benchmark_hybrid(
+        pids=pids,
+        containers=container_names,
+        duration=duration,
+        analysis_id=os.path.basename(os.path.normpath(cwd)),
+    )
     print("[SecBench A] Monitoring finished.")
 
 def run_secbench_B(pids, cwd, interval, duration):
@@ -35,7 +40,11 @@ def run_secbench_B(pids, cwd, interval, duration):
     from secbench import SecBench
     print(f"[SecBench B] Starting monitor (interval={interval}s)...")
     bm_B = SecBench(interval=interval, cwd=cwd, save_to_file=True)
-    bm_B.benchmark_hybrid(pids=pids, duration=duration)
+    bm_B.benchmark_hybrid(
+        pids=pids,
+        duration=duration,
+        analysis_id=os.path.basename(os.path.normpath(cwd)),
+    )
     print("[SecBench B] Monitoring finished.")
 
 def clean_containers(client, container_names):
@@ -170,12 +179,20 @@ def run_single_test(test_name, interval, num_containers, monitor_host, duration=
         clean_containers(client, container_names)
 
     # 6. Parse results from CSV
-    csv_file = os.path.join(cwd_B, "results", "live_metrics.csv")
+    csv_file = os.path.join(
+        cwd_B,
+        f"results-{os.path.basename(os.path.normpath(cwd_B))}",
+        f"live_metrics-{os.path.basename(os.path.normpath(cwd_B))}.csv",
+    )
     if not os.path.exists(csv_file):
         print(f"Error: Metrics file not found at {csv_file}")
         return None
 
-    csv_file_A = os.path.join(cwd_A, "results", "live_metrics.csv")
+    csv_file_A = os.path.join(
+        cwd_A,
+        f"results-{os.path.basename(os.path.normpath(cwd_A))}",
+        f"live_metrics-{os.path.basename(os.path.normpath(cwd_A))}.csv",
+    )
     required_A = ["container_metrics_memory_current"]
     if monitor_host:
         required_A.extend([

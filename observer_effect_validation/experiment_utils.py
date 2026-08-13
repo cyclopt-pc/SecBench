@@ -8,6 +8,7 @@ import os
 import platform
 import subprocess
 import sys
+from pathlib import Path
 
 import docker
 import psutil
@@ -21,6 +22,26 @@ WORKER_IMAGE = "python@sha256:4057d02a202f69bfbfe10f65300519f612eb00fc595b8499f7
 CADVISOR_IMAGE = "gcr.io/cadvisor/cadvisor@sha256:adc29827d88730174181e9fe221938323baa6ba8c5734c2ec52aa2e86a0c303e"
 NODE_EXPORTER_IMAGE = "prom/node-exporter@sha256:1b4e4438faca4dd7e001dd445d161a4a2091b0fededa84093b3a8dfeae1f1be0"
 PROMETHEUS_IMAGE = "prom/prometheus@sha256:508729e0e2d18e11fd742a5a5ca70e557b940a93948c3c95fd0123a6fd538b69"
+
+
+def resolve_live_metrics_path(run_dir):
+    """Return a run's live CSV from the current or archived legacy layout."""
+    run_path = Path(run_dir)
+    current_matches = sorted(
+        run_path.glob("results-*/live_metrics-*.csv")
+    )
+    if len(current_matches) == 1:
+        return str(current_matches[0])
+    if len(current_matches) > 1:
+        raise ValueError(
+            f"multiple run-qualified live-metrics files found in {run_path}"
+        )
+
+    legacy_path = run_path / "results" / "live_metrics.csv"
+    if legacy_path.exists():
+        return str(legacy_path)
+
+    raise FileNotFoundError(f"no live-metrics CSV found in {run_path}")
 
 
 def steady_state_rows(rows, discard_seconds=DISCARD_SECONDS):

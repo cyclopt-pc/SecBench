@@ -18,7 +18,11 @@ def run_bench(cwd_B, prom_name, cadvisor_name):
     sys.path.append(parent_dir)
     from secbench import SecBench
     bm_inner = SecBench(interval=1.0, cwd=cwd_B, save_to_file=True)
-    bm_inner.benchmark_hybrid(pids=[], containers=[prom_name, cadvisor_name])
+    bm_inner.benchmark_hybrid(
+        pids=[],
+        containers=[prom_name, cadvisor_name],
+        analysis_id=os.path.basename(os.path.normpath(cwd_B)),
+    )
 
 def main():
     client = docker.from_env()
@@ -153,7 +157,11 @@ scrape_configs:
             pass
 
     # Read and parse metrics
-    csv_file = os.path.join(cwd_B, "results", "live_metrics.csv")
+    csv_file = os.path.join(
+        cwd_B,
+        f"results-{os.path.basename(os.path.normpath(cwd_B))}",
+        f"live_metrics-{os.path.basename(os.path.normpath(cwd_B))}.csv",
+    )
     if not os.path.exists(csv_file):
         print(f"Error: Metrics file not found at {csv_file}")
         return
