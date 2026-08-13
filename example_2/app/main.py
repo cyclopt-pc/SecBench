@@ -2,7 +2,7 @@ import time
 import sys
 
 print("=" * 60)
-print("  SecBench Hybrid Orchestrator App (Lightweight Coordinator)")
+print("  SecBench Combined-Target Orchestrator App (Lightweight Coordinator)")
 print("=" * 60)
 
 start_time = time.time()

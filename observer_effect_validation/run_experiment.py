@@ -26,7 +26,7 @@ def run_secbench_A(pids, container_names, cwd, interval, duration):
     from secbench import SecBench
     print(f"[SecBench A] Starting monitor (interval={interval}s)...")
     bm_A = SecBench(interval=interval, cwd=cwd, save_to_file=True)
-    bm_A.benchmark_hybrid(
+    bm_A.benchmark_targets(
         pids=pids,
         containers=container_names,
         duration=duration,
@@ -40,7 +40,7 @@ def run_secbench_B(pids, cwd, interval, duration):
     from secbench import SecBench
     print(f"[SecBench B] Starting monitor (interval={interval}s)...")
     bm_B = SecBench(interval=interval, cwd=cwd, save_to_file=True)
-    bm_B.benchmark_hybrid(
+    bm_B.benchmark_targets(
         pids=pids,
         duration=duration,
         analysis_id=os.path.basename(os.path.normpath(cwd)),

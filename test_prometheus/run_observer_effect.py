@@ -56,7 +56,7 @@ STACK_NAMES = [PROMETHEUS_NAME, CADVISOR_NAME, NODE_EXPORTER_NAME]
 def run_observer(output_dir: str, duration: float) -> None:
     observer = SecBench(interval=1.0, cwd=output_dir, save_to_file=True)
     analysis_id = Path(output_dir).name
-    observer.benchmark_hybrid(
+    observer.benchmark_targets(
         pids=[],
         containers=STACK_NAMES,
         duration=duration,

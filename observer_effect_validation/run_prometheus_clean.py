@@ -139,15 +139,15 @@ scrape_configs:
     from secbench import SecBench
     bm_B = SecBench(interval=1.0, cwd=cwd_B, save_to_file=True)
     
-    def run_hybrid():
-        bm_B.benchmark_hybrid(
+    def run_targets():
+        bm_B.benchmark_targets(
             pids=[],
             containers=[prom_name, cadvisor_name, ne_name],
             analysis_id=os.path.basename(os.path.normpath(cwd_B)),
         )
         
     import multiprocessing
-    secbench_proc = multiprocessing.Process(target=run_hybrid)
+    secbench_proc = multiprocessing.Process(target=run_targets)
     secbench_proc.start()
     
     print(f"Monitoring Prometheus stack for {duration} seconds...")

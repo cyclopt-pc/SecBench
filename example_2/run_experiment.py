@@ -13,7 +13,7 @@ from secbench import SecBench
 
 def main():
     print("==================================================================")
-    print("Launching SecBench Hybrid Experiment (Host & Multi-Container)...")
+    print("Launching SecBench Combined-Target Experiment (Host & Multi-Container)...")
     print("==================================================================")
 
     client = docker.from_env()
@@ -86,7 +86,7 @@ def main():
     orchestrator_pid = orchestrator.pid
     print(f"Orchestrator spawned with PID: {orchestrator_pid}")
 
-    # Set up SecBench Hybrid monitoring
+    # Set up SecBench Combined-Target monitoring
     cwd_dir = os.path.join(repo_root, "example_2", "app")
     os.makedirs(cwd_dir, exist_ok=True)
     os.environ["QUEUE_NAME"] = "exp_2" # Set default queue name
@@ -99,9 +99,9 @@ def main():
         streaming_mode=True,   # Stream to AMQP queue 'exp_2'
     )
 
-    print("\nStarting SecBench Hybrid monitoring loop...")
+    print("\nStarting SecBench Combined-Target monitoring loop...")
     try:
-        bm.benchmark_hybrid(
+        bm.benchmark_targets(
             pids=[orchestrator_pid],
             containers=workers,
             analysis_id="exp-2",
@@ -125,7 +125,7 @@ def main():
                 print(f"Error removing container {w.name}: {e}")
 
     print("\n==================================================================")
-    print("SecBench Hybrid Experiment Completed successfully!")
+    print("SecBench Combined-Target Experiment Completed successfully!")
     print("==================================================================")
 
 if __name__ == "__main__":

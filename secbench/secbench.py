@@ -780,87 +780,6 @@ class SecBench(DockerManager):
 
         return "forced" if forced else "graceful"
 
-    def benchmark_pids(self, pids, analysis_id=None):
-        """
-        Benchmark externally-running processes by attaching to their PIDs.
-
-        Monitors hardware usage (CPU, memory, I/O) for the given PIDs and their
-        child processes. No subprocess is launched. Monitoring stops when ANY
-        of the monitored PIDs exits — this is treated as a normal finish and
-        all results collected up to that point are returned.
-
-        Invalid/non-existent PIDs are silently filtered out. If no valid PIDs
-        remain at startup, returns immediately with exit_status -1.
-
-        Args:
-            pids (list[int]): List of process IDs to monitor.
-            analysis_id (str, optional): Run identifier used in output paths.
-              A unique identifier is generated when omitted.
-
-        Returns:
-            dict: Raw results containing hardware metrics and monitoring data.
-        """
-        self._configure_analysis(analysis_id)
-        self._require_new_analysis_output()
-        self._setup_secbench()
-        self._init_shared_dict()
-
-        if self.save_to_file or self.streaming_mode:
-            self.update_interval = int(os.getenv('UPDATE_INTERVAL', 5))
-
-        # Validate PIDs: filter out non-existent processes
-        valid_pids = []
-        for pid in pids:
-            try:
-                p = psutil.Process(pid)
-                if p.is_running():
-                    valid_pids.append(pid)
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
-                print(f"PID {pid} is not valid or accessible, skipping")
-
-        valid_pids = self._independent_root_pids(valid_pids)
-
-        if not valid_pids:
-            print("No valid PIDs to monitor")
-            self.shared_process_dict["exit_status"] = -1
-            self.shared_process_dict["std_out"] = None
-            self.shared_process_dict["err_out"] = f"No valid PIDs to monitor. Provided PIDs: {pids}"
-            self.shared_process_dict["terminated"] = False
-            return self.get_raw_results()
-
-        # Start the monitoring process
-        print("Starting monitoring processes")
-        hardware_usage_monitor = multiprocessing.Process(
-            target=self.collect_hardware_usage
-        )
-        hardware_usage_monitor.start()
-
-        # Signal the monitor with the list of PIDs (unblocks the spin-wait)
-        execution_start = current_milli_time()
-
-        if not self.shared_process_dict["skip_benchmarking"]:
-            self.shared_process_dict["target_process_pid"] = valid_pids  # list, not int
-
-        self.shared_process_dict["execution_start"] = execution_start
-
-        # Wait for any PID to exit (replaces .communicate())
-        self._wait_for_pid_exit(valid_pids)
-
-        self.shared_process_dict['execution_end'] = current_milli_time()
-        self.shared_process_dict['exit_status'] = 0
-        self.shared_process_dict['terminated'] = False
-        self.shared_process_dict['std_out'] = None
-        self.shared_process_dict['err_out'] = None
-
-        print("Target PIDs monitoring finished")
-
-        # Wait for the monitoring processes to finish
-        hardware_usage_monitor.join()
-
-        print("Monitoring processes finished")
-
-        return self.get_raw_results()
-
     def benchmark_system(self, analysis_id=None):
         """
         Monitor whole-system hardware usage with no target process.
@@ -913,10 +832,10 @@ class SecBench(DockerManager):
         print("System monitoring finished")
         return self.get_raw_results()
 
-    def benchmark_hybrid(self, pids=None, containers=None, duration=None,
-                         analysis_id=None):
+    def benchmark_targets(self, pids=None, containers=None, duration=None,
+                          analysis_id=None):
         """
-        Benchmark host processes (PIDs) and Docker containers concurrently inside a single sampling loop.
+        Monitor existing host processes, Docker containers, or both.
 
         Process and container measurements remain separate. Compatible totals are
         exposed in the ``aggregated_metrics`` field.
@@ -933,15 +852,41 @@ class SecBench(DockerManager):
         Returns:
             dict: Raw process/system results plus container and compatible aggregate
                 metrics when at least one container is available.
+
+        Raises:
+            ValueError: If no target is supplied, the duration is invalid, or
+              any requested PID is invalid or inaccessible.
         """
-        self._configure_analysis(analysis_id)
-        self._require_new_analysis_output()
         if pids is None:
             pids = []
         if containers is None:
             containers = []
+        if not pids and not containers:
+            raise ValueError("At least one PID or container must be provided")
         if duration is not None and duration <= 0:
             raise ValueError("duration must be greater than zero")
+
+        valid_pids = []
+        invalid_pids = []
+        for pid in pids:
+            try:
+                process = psutil.Process(pid)
+                if process.is_running():
+                    valid_pids.append(pid)
+                else:
+                    invalid_pids.append(pid)
+            except (psutil.NoSuchProcess, psutil.AccessDenied, TypeError, ValueError):
+                invalid_pids.append(pid)
+
+        if invalid_pids:
+            raise ValueError(
+                "Cannot start target monitoring; invalid or inaccessible PID(s): "
+                f"{invalid_pids}"
+            )
+
+        valid_pids = self._independent_root_pids(valid_pids)
+        self._configure_analysis(analysis_id)
+        self._require_new_analysis_output()
 
         if containers:
             client = self._require_docker() if any(isinstance(container, str) for container in containers) else None
@@ -955,18 +900,7 @@ class SecBench(DockerManager):
         if self.save_to_file or self.streaming_mode:
             self.update_interval = int(os.getenv('UPDATE_INTERVAL', 5))
 
-        valid_pids = []
-        for pid in pids:
-            try:
-                p = psutil.Process(pid)
-                if p.is_running():
-                    valid_pids.append(pid)
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
-                print(f"PID {pid} is not valid or accessible, skipping")
-
-        valid_pids = self._independent_root_pids(valid_pids)
-
-        self._validate_hybrid_sources_do_not_overlap(valid_pids, containers)
+        self._validate_target_sources_do_not_overlap(valid_pids, containers)
 
         print("Starting unified single-loop hardware monitoring")
         hardware_usage_monitor = multiprocessing.Process(
@@ -1012,7 +946,7 @@ class SecBench(DockerManager):
 
         return self.get_raw_results()
 
-    def _validate_hybrid_sources_do_not_overlap(self, pids, containers):
+    def _validate_target_sources_do_not_overlap(self, pids, containers):
         """Reject a host PID that is already accounted by a selected container."""
         if not pids or not containers:
             return
@@ -1045,7 +979,7 @@ class SecBench(DockerManager):
 
         if overlapping_pids:
             raise ValueError(
-                "Hybrid metrics would double-count PID(s) already inside a selected "
+                "Target metrics would double-count PID(s) already inside a selected "
                 f"container: {overlapping_pids}"
             )
 
@@ -1162,7 +1096,7 @@ class SecBench(DockerManager):
         return metrics
 
     @staticmethod
-    def _aggregate_hybrid_sample(cpu_percentage, cpu_time_data, memory_data,
+    def _aggregate_target_sample(cpu_percentage, cpu_time_data, memory_data,
                                  io_data, num_threads_data, container_data):
         """Combine only process and cgroup fields with compatible definitions."""
         return {
@@ -1475,7 +1409,7 @@ class SecBench(DockerManager):
                 if include_container_metrics:
                     metrics["container_metrics"].append(container_data)
                     metrics["aggregated_metrics"].append(
-                        self._aggregate_hybrid_sample(
+                        self._aggregate_target_sample(
                             cpu_percentage,
                             cpu_time_data,
                             memory_data,
@@ -1970,7 +1904,7 @@ class SecBench(DockerManager):
         statistics['numericals']['disk_read_mb'] = io_values_temp['read_bytes']
         statistics['numericals']['disk_write_mb'] = io_values_temp['write_bytes']
 
-        self._add_hybrid_statistics(statistics)
+        self._add_target_statistics(statistics)
         return statistics
 
     def get_statistics_basic(self, with_raw = False) -> dict:
@@ -2046,11 +1980,11 @@ class SecBench(DockerManager):
             statistics['numericals']['disk_read_mb'] = io_values_temp['read_bytes']
             statistics['numericals']['disk_write_mb'] = io_values_temp['write_bytes']
 
-        self._add_hybrid_statistics(statistics)
+        self._add_target_statistics(statistics)
         return statistics
 
-    def _add_hybrid_statistics(self, statistics):
-        """Add hybrid-only series and summaries without changing other modes."""
+    def _add_target_statistics(self, statistics):
+        """Add container and aggregate target series when they were collected."""
         container_samples = list(self.shared_process_dict.get("container_metrics", []))
         aggregate_samples = list(self.shared_process_dict.get("aggregated_metrics", []))
 

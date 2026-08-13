@@ -18,7 +18,7 @@ def run_bench(cwd_B, prom_name, cadvisor_name):
     sys.path.append(parent_dir)
     from secbench import SecBench
     bm_inner = SecBench(interval=1.0, cwd=cwd_B, save_to_file=True)
-    bm_inner.benchmark_hybrid(
+    bm_inner.benchmark_targets(
         pids=[],
         containers=[prom_name, cadvisor_name],
         analysis_id=os.path.basename(os.path.normpath(cwd_B)),

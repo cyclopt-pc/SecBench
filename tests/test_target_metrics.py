@@ -1,4 +1,4 @@
-"""Focused tests for cgroup naming and the minimal hybrid result schema."""
+"""Focused tests for cgroup naming and the combined-target result schema."""
 
 from collections import deque
 import csv
@@ -37,21 +37,21 @@ def _plain_shared_metrics(benchmark):
     return metrics
 
 
-def test_hybrid_fields_are_conditionally_initialized(tmp_path):
+def test_target_fields_are_conditionally_initialized(tmp_path):
     benchmark = _secbench(tmp_path)
 
     ordinary = benchmark._init_metrics()
-    hybrid = benchmark._init_metrics(include_container_metrics=True)
+    targets = benchmark._init_metrics(include_container_metrics=True)
 
     assert "container_metrics" not in ordinary
     assert "aggregated_metrics" not in ordinary
-    assert hybrid["container_metrics"] == deque()
-    assert hybrid["aggregated_metrics"] == deque()
+    assert targets["container_metrics"] == deque()
+    assert targets["aggregated_metrics"] == deque()
 
 
-def test_hybrid_aggregate_contains_only_compatible_fields(tmp_path):
+def test_target_aggregate_contains_only_compatible_fields(tmp_path):
     benchmark = _secbench(tmp_path)
-    aggregate = benchmark._aggregate_hybrid_sample(
+    aggregate = benchmark._aggregate_target_sample(
         10.0,
         {"user": 2.0, "system": 1.0, "iowait": 0.5},
         {"pss": 100, "swap": 5, "rss": 150, "vms": 900},
@@ -81,7 +81,7 @@ def test_hybrid_aggregate_contains_only_compatible_fields(tmp_path):
     }
 
 
-def test_hybrid_rejects_pid_already_in_selected_container(tmp_path, monkeypatch):
+def test_targets_reject_pid_already_in_selected_container(tmp_path, monkeypatch):
     benchmark = _secbench(tmp_path)
     container = SimpleNamespace(id="abcdef123456")
     monkeypatch.setattr(
@@ -90,7 +90,7 @@ def test_hybrid_rejects_pid_already_in_selected_container(tmp_path, monkeypatch)
     )
 
     with pytest.raises(ValueError, match="double-count"):
-        benchmark._validate_hybrid_sources_do_not_overlap([123], [container])
+        benchmark._validate_target_sources_do_not_overlap([123], [container])
 
 
 def test_container_tick_uses_cgroup_names_and_direct_swap(tmp_path, monkeypatch):
@@ -321,9 +321,9 @@ def test_secure_csv_tolerates_block_device_series_that_appear_late(tmp_path):
     assert rows[1]["container_blk_write_bytes"] == "1024"
 
 
-def test_hybrid_dicts_round_trip_through_live_csv(tmp_path):
+def test_target_dicts_round_trip_through_live_csv(tmp_path):
     benchmark = _secbench(tmp_path)
-    benchmark._configure_analysis("hybrid_round_trip")
+    benchmark._configure_analysis("target_round_trip")
     metrics = benchmark._init_metrics(include_container_metrics=True)
     metrics["sample_milliseconds"].append(1234)
     metrics["container_metrics"].append({
@@ -352,7 +352,7 @@ def test_hybrid_dicts_round_trip_through_live_csv(tmp_path):
     }]
 
 
-def test_raw_results_omit_hybrid_fields_when_not_collected(tmp_path):
+def test_raw_results_omit_target_fields_when_not_collected(tmp_path):
     benchmark = _secbench(tmp_path)
     benchmark.shared_process_dict = _plain_shared_metrics(benchmark)
 
@@ -362,7 +362,7 @@ def test_raw_results_omit_hybrid_fields_when_not_collected(tmp_path):
     assert "aggregated_metrics" not in raw
 
 
-def test_hybrid_statistics_are_added_only_when_samples_exist(tmp_path):
+def test_target_statistics_are_added_only_when_samples_exist(tmp_path):
     benchmark = _secbench(tmp_path)
     benchmark.shared_process_dict = {
         "container_metrics": [{"cpu_percent": 10.0, "memory_current": 2 * 1024 * 1024}],
@@ -373,7 +373,7 @@ def test_hybrid_statistics_are_added_only_when_samples_exist(tmp_path):
     }
     statistics = {"timeseries": {}, "numericals": {}}
 
-    benchmark._add_hybrid_statistics(statistics)
+    benchmark._add_target_statistics(statistics)
 
     assert statistics["timeseries"]["container_metrics"][0]["memory_current"] == 2 * 1024 * 1024
     assert statistics["timeseries"]["aggregated_metrics"][0]["memory_total_estimate"] == 3 * 1024 * 1024
@@ -381,7 +381,7 @@ def test_hybrid_statistics_are_added_only_when_samples_exist(tmp_path):
     assert statistics["numericals"]["aggregated_memory_max_total_estimate_mb"] == 3.0
 
 
-def test_gui_discovers_flattened_hybrid_columns():
+def test_gui_discovers_flattened_target_columns():
     categories = categorize_metrics([
         "container_metrics_cpu_percent",
         "container_metrics_memory_current",

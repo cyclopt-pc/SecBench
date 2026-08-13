@@ -193,7 +193,19 @@ class TestBenchmarkScript:
         assert results["exit_status"] != 0
 
 
-class TestBenchmarkPids:
+class TestBenchmarkTargets:
+    def test_requires_at_least_one_target(self, secbench_env):
+        bm = SecBench(
+            interval=0.05,
+            save_to_file=False,
+            cwd=str(secbench_env["tmp_path"]),
+        )
+
+        with pytest.raises(
+            ValueError, match="At least one PID or container must be provided"
+        ):
+            bm.benchmark_targets()
+
     def test_attach_to_cpu_intensive_pid(self, secbench_env, workloads_dir):
         tmp_path = secbench_env["tmp_path"]
         bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
@@ -202,30 +214,29 @@ class TestBenchmarkPids:
         # Start command in background
         proc = subprocess.Popen([sys.executable, str(script_path)])
         try:
-            results = bm.benchmark_pids([proc.pid])
+            results = bm.benchmark_targets(pids=[proc.pid])
             assert results is not None
             assert results["exit_status"] == 0
         finally:
             proc.kill()
             proc.wait()
 
-    def test_invalid_pid_graceful(self, secbench_env):
+    def test_invalid_pid_prevents_monitoring(self, secbench_env):
         tmp_path = secbench_env["tmp_path"]
         bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
-        results = bm.benchmark_pids([999999])
-        assert results["exit_status"] == -1
-        assert "No valid PIDs to monitor" in results["err_out"]
 
-    def test_mixed_valid_invalid_pids(self, secbench_env, workloads_dir):
+        with pytest.raises(ValueError, match="invalid or inaccessible PID"):
+            bm.benchmark_targets(pids=[999999])
+
+    def test_one_invalid_pid_prevents_all_monitoring(self, secbench_env, workloads_dir):
         tmp_path = secbench_env["tmp_path"]
         bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
         script_path = workloads_dir / "cpu_intensive.py"
         
         proc = subprocess.Popen([sys.executable, str(script_path)])
         try:
-            results = bm.benchmark_pids([proc.pid, 999999])
-            assert results is not None
-            assert results["exit_status"] == 0
+            with pytest.raises(ValueError, match="999999"):
+                bm.benchmark_targets(pids=[proc.pid, 999999])
         finally:
             proc.kill()
             proc.wait()
@@ -238,7 +249,7 @@ class TestBenchmarkPids:
         proc1 = subprocess.Popen([sys.executable, str(script_path)])
         proc2 = subprocess.Popen([sys.executable, str(script_path)])
         try:
-            results = bm.benchmark_pids([proc1.pid, proc2.pid])
+            results = bm.benchmark_targets(pids=[proc1.pid, proc2.pid])
             assert results is not None
             assert results["exit_status"] == 0
         finally:

@@ -477,7 +477,7 @@ class TestDockerOperations:
         assert container_csv.is_file()
         assert statistics_path.is_file()
 
-    def test_hybrid_pid_plus_container(self, docker_test_env, workloads_dir):
+    def test_targets_pid_plus_container(self, docker_test_env, workloads_dir):
         test_dir = docker_test_env["test_dir"]
         client = docker.from_env()
 
@@ -495,7 +495,7 @@ class TestDockerOperations:
             proc = subprocess.Popen([sys.executable, str(workloads_dir / "cpu_intensive.py")])
             
             try:
-                results = bm.benchmark_hybrid(pids=[proc.pid], containers=[container])
+                results = bm.benchmark_targets(pids=[proc.pid], containers=[container])
                 assert results is not None
                 assert len(results["sample_milliseconds"]) > 0
                 assert len(results["container_metrics"]) == len(results["sample_milliseconds"])
@@ -520,7 +520,7 @@ class TestDockerOperations:
         finally:
             container.remove(force=True)
 
-    def test_hybrid_containers_only(self, docker_test_env):
+    def test_targets_containers_only(self, docker_test_env):
         test_dir = docker_test_env["test_dir"]
         client = docker.from_env()
 
@@ -532,7 +532,7 @@ class TestDockerOperations:
 
         try:
             bm = SecBench(interval=0.05, save_to_file=False, cwd=str(test_dir))
-            results = bm.benchmark_hybrid(
+            results = bm.benchmark_targets(
                 pids=[],
                 containers=[container],
                 duration=0.3,

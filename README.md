@@ -1,11 +1,11 @@
 # SecBench
 
-`SecBench` is a Python performance benchmarking and monitoring utility. It can run a shell command, a Python/Node.js/R script, attach to existing process IDs, monitor the whole system, or track host processes and Docker containers together.
+`SecBench` is a Python performance benchmarking and monitoring utility. It can run a shell command or Python/Node.js/R script, monitor existing process and container targets, or monitor the whole system.
 
 ## Features
 
 - Capture CPU, memory, I/O, process, and system-wide metrics during execution.
-- Benchmark commands, scripts, or existing PIDs.
+- Benchmark commands and scripts, or monitor existing PID and container targets.
 - Monitor the whole system until you stop it with Ctrl+C.
 - Support Python, Node.js, and R script workflows.
 - Optional live CSV output and AMQP metric streaming.
@@ -14,13 +14,13 @@
 
 ## Requirements by mode
 
-The core library supports host command, PID, and system monitoring on Python 3.9+
+The core library supports host command, PID-target, and system monitoring on Python 3.9+
 without Docker. Container and GUI features have additional requirements:
 
 | Mode | Required software and host assumptions |
 |---|---|
-| Host command, PID, or system monitoring | Python 3.9+ and the core package. |
-| Docker container or hybrid monitoring | Linux host with cgroup v2 mounted at `/sys/fs/cgroup`, Docker Engine, and permission to access its socket. |
+| Host command, PID-target, or system monitoring | Python 3.9+ and the core package. |
+| Container-target monitoring or container execution | Linux host with cgroup v2 mounted at `/sys/fs/cgroup`, Docker Engine, and permission to access its socket. |
 | gVisor execution | The Docker requirements plus `runsc` registered as a Docker runtime. |
 | GPU telemetry | NVIDIA hardware, a compatible driver/NVML installation, and `nvidia-ml-py` (installed with the core package). GPU fields are omitted when unavailable. |
 | Live GUI | An AMQP broker is required only when live streaming is enabled. |
@@ -259,21 +259,33 @@ Python Docker and gVisor workloads must select Python 3.9 or newer. SecBench
 rejects older Python image versions before starting a Docker build because the
 dependencies installed in the secure image no longer support Python 3.8.
 
-### 4. Monitor existing process IDs (recursive PID tree)
-```python
-results = bm.benchmark_pids([1234, 5678], analysis_id="pid-run-1")
-```
+### 4. Monitor existing process and container targets
 
-### 5. Monitor host processes and Docker containers together (Hybrid Mode)
+The same method covers PID-only, container-only, and combined monitoring:
+
 ```python
-results = bm.benchmark_hybrid(
+# Existing PID trees
+results = bm.benchmark_targets(
+    pids=[1234, 5678],
+    analysis_id="pid-targets-1",
+)
+
+# Existing containers
+results = bm.benchmark_targets(
+    containers=["app-1", "app-2"],
+    duration=30,
+    analysis_id="container-targets-1",
+)
+
+# Host PID trees and containers in one sampling loop
+results = bm.benchmark_targets(
     pids=[1234],
     containers=["my-container"],
-    analysis_id="hybrid-1",
+    analysis_id="combined-targets-1",
 )
 ```
 
-Hybrid samples preserve their sources instead of inserting cgroup values into
+Combined-target samples preserve their sources instead of inserting cgroup values into
 the process fields:
 
 ```python
@@ -293,7 +305,15 @@ recursively. If both a parent and its child are supplied, the child is removed
 from the root list. For bounded collection, pass `duration=<seconds>` so the
 collector stops and flushes pending CSV/AMQP output cleanly.
 
-### 6. Monitor the whole system
+Calling `benchmark_targets()` without a PID or container is rejected; use
+`benchmark_system()` for system-only monitoring. With PID targets, monitoring
+stops when any selected root PID exits or the optional duration expires. With
+container targets only, use `duration` or stop manually with Ctrl+C. Container
+termination does not currently stop the monitoring loop. Target selection is
+strict: if any requested PID is invalid or inaccessible, SecBench rejects the
+complete call before monitoring starts instead of silently monitoring a subset.
+
+### 5. Monitor the whole system
 ```python
 bm = SecBench(interval=1.0)
 results = bm.benchmark_system() # Stop execution anytime with Ctrl+C
@@ -337,7 +357,7 @@ complete container time series.
 
 | Symptom | Check and resolution |
 |---|---|
-| `Docker-backed monitoring requires a reachable Docker Engine` | Run `docker ps`. Start Docker or fix socket permissions before using Docker, hybrid, or gVisor modes. Host-only modes do not require Docker. |
+| `Docker-backed monitoring requires a reachable Docker Engine` | Run `docker ps`. Start Docker or fix socket permissions before monitoring container targets or using Docker/gVisor execution. Host-only modes do not require Docker. |
 | `Cannot collect cgroup-v2 telemetry` | Confirm cgroup v2 with `test -f /sys/fs/cgroup/cgroup.controllers`; ensure the Docker user can read the container cgroup files. This is especially important with rootless Docker or a restricted host mount. |
 | `unknown or invalid runtime name: runsc` | Install/register `runsc`, restart Docker, and verify `docker info --format '{{json .Runtimes}}'`. |
 | AMQP connection or queue error | Check `AMQP_URL` and `QUEUE_NAME` in `secbench/.env`, verify the broker is reachable, or set `streaming_mode=False` for local-only collection. |
@@ -352,13 +372,13 @@ complete container time series.
 
 ### CSV telemetry
 
-When `save_to_file=True`, command, PID, system, and hybrid monitoring write
+When `save_to_file=True`, command, target, and system monitoring write
 flattened samples to
-`<cwd>/results-<analysis_id>/live_metrics-<analysis_id>.csv`. Hybrid rows include the
+`<cwd>/results-<analysis_id>/live_metrics-<analysis_id>.csv`. Combined-target rows include the
 separate `container_metrics_*` and compatible `aggregated_metrics_*` columns.
 Command monitoring also writes `metadata-<analysis_id>.json`; host-side
 `benchmark_script()` receives the same file because it runs the prepared script
-through command monitoring. PID, system, and hybrid modes do not create this
+through command monitoring. Target and system modes do not create this
 execution-metadata file because SecBench does not launch their monitored targets.
 For example:
 ```csv
@@ -367,7 +387,7 @@ sample_milliseconds,cpu_percentages,memory_values_rss,memory_values_pss,containe
 1722880000200,2.6,105906176,95420416,210763776,158334976,306184192
 ```
 
-The hybrid and secure-container names follow cgroup v2 directly:
+The target-monitoring and secure-container names follow cgroup v2 directly:
 
 | Result field | Source and meaning |
 |---|---|
@@ -442,7 +462,7 @@ set `streaming_mode=False` in the selected example script.
    python3 run_experiment.py
    ```
 
-2. **Hybrid PID-Plus-Container Monitoring (Example 2):**
+2. **Combined PID-Plus-Container Target Monitoring (Example 2):**
    ```bash
    cd example_2
    python3 run_experiment.py
