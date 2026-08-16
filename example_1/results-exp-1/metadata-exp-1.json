@@ -1,0 +1,10 @@
+{
+    "target_process_pid": 16,
+    "execution_start": 1786716692164,
+    "execution_end": 1786716996320,
+    "exit_status": -1,
+    "std_out": "",
+    "err_out": "",
+    "terminated": true,
+    "skip_benchmarking": false
+}

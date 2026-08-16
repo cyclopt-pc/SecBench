@@ -1,56 +1,55 @@
-import os
+"""Run the local ``sample.bin`` workload through SecBench under gVisor."""
+
+from pathlib import Path
 import sys
+import time
 
-# Ensure repository root is in python path
-repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if repo_root not in sys.path:
-    sys.path.insert(0, repo_root)
 
-from secbench import SecBench
+REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
+EXPERIMENT_DIRECTORY = Path(__file__).resolve().parent
+BINARY_NAME = "c972bbb9eada1f861e8eb91b08f067f90d832461997f3a34d88f6d7d92739c45.elf"
+
+if str(REPOSITORY_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPOSITORY_ROOT))
+
+from secbench import SecBench  # noqa: E402
+
 
 def main():
-    print("==================================================================")
-    print("Launching SecBench Sandbox Experiment (Google gVisor / runsc)...")
-    print("==================================================================")
+    binary_path = EXPERIMENT_DIRECTORY / BINARY_NAME
+    if not binary_path.is_file():
+        raise FileNotFoundError(
+            f"Place the binary at {binary_path} before running this experiment."
+        )
 
-    cwd_dir = os.path.join(repo_root, "example_1", "app")
-
-    bm = SecBench(
-        interval=0.1,                           # Sub-second sampling rate
-        cwd=cwd_dir,                            # Workspace for the experiment
-        ishost=True,                            # Orchestrating from host
-        execution_environment="docker-gvisor",  # Google gVisor isolation
-        root_folder_path=repo_root,             # Docker build context root
-        process_timeout=3800,                   # Hard kill limit (seconds)
-        process_warning_timeout=1200,            # Warning threshold (seconds)
-        cpu_limit=4,                            # CPUs allocated to the container
-        mem_limit="8g",                         # Memory limit (e.g. "4g", "8g", "16g")
-        save_to_file=True,                      # Save ID-qualified telemetry CSVs
-        streaming_mode=True,                   # Publish metrics to an AMQP queue in real-time
+    analysis_id = f"exp-1"
+    benchmark = SecBench(
+        interval=0.1,
+        cwd=str(EXPERIMENT_DIRECTORY),
+        root_folder_path=str(REPOSITORY_ROOT),
+        execution_environment="docker-gvisor",
+        process_timeout=300,
+        process_warning_timeout=100,
+        cpu_limit=4,
+        mem_limit="8g",
+        save_to_file=True,
+        streaming_mode=True,
     )
 
-    run_success, dockerfile_path, results_folder_path, container_logs, container_metrics = bm.benchmark_script(
-        analysis_id="exp-1",
-        language="python",
-        language_version="3.9@sha256:da5aee29682d12a6649f51c8d6f15b87deb3e6c524b923c41d0cb3304d07c913",
-        main_script="main.py",
-        requirements_file="requirements.txt",
+    success, dockerfile, results_directory, logs, _ = benchmark.benchmark_command(
+        command=f"./{BINARY_NAME}",
+        analysis_id=analysis_id,
+        setup_script="setup.sh",
     )
 
-    print("\n======================= Experiment Results =======================")
-    print(f"Execution Success: {run_success}")
-    print(f"Generated Dockerfile: {dockerfile_path}")
-    print(f"Results Directory: {results_folder_path}")
-    print("\nContainer Output:")
-    print("------------------------------------------------------------------")
-    print(container_logs if container_logs else "No logs found.")
-    print("------------------------------------------------------------------")
+    print(f"Execution success: {success}")
+    print(f"Analysis ID: {analysis_id}")
+    print(f"Generated Dockerfile: {dockerfile}")
+    print(f"Results directory: {results_directory}")
+    print("Container output:")
+    print(logs.decode(errors="replace") if isinstance(logs, bytes) else logs)
 
-    statistics_path = os.path.join(results_folder_path, "statistics-exp-1.json")
-    if os.path.exists(statistics_path):
-        print(f"\nStatistics JSON generated at: {statistics_path}")
-    else:
-        print("\nNo statistics JSON was generated.")
 
 if __name__ == "__main__":
     main()
+

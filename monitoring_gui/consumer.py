@@ -277,7 +277,10 @@ class SingleConsumerThread:
                 self._status = "RUNNING"
 
             channel = connection.channel()
-            channel.queue_declare(queue=self.queue_name, durable=True)
+            # Experiment queues belong to SecBench. A passive declaration lets
+            # the GUI consume an existing stream without accidentally creating
+            # a queue with different expiration settings.
+            channel.queue_declare(queue=self.queue_name, passive=True)
             channel.basic_qos(prefetch_count=1)
             channel.basic_consume(
                 queue=self.queue_name,

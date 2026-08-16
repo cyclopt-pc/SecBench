@@ -97,15 +97,20 @@ To stream telemetry in real time, `SecBench` uses the Advanced Message Queuing P
 2. **Setup Environment Variables:** Copy [secbench/.env.template](secbench/.env.template) to `secbench/.env` and update the values:
    ```env
    AMQP_URL=amqps://your-instance-url/vhost
-   QUEUE_NAME=secbench-telemetry
+   QUEUE_EXPIRATION_MINUTES=50
    UPDATE_INTERVAL=5
    ```
+   Each run publishes to `secbench-<analysis_id>`; no separate queue name is
+   configured. `QUEUE_EXPIRATION_MINUTES` is a positive number and defaults to
+   50. RabbitMQ deletes the queue, including any messages still inside it,
+   after it has been unused for at least that long. An active GUI consumer
+   keeps the queue in use.
    `UPDATE_INTERVAL` is the integer number of seconds between CSV/AMQP
    flushes. It is separate from the constructor's floating-point `interval`,
    which controls metric sampling.
 
 AMQP is optional. Set `streaming_mode=False` to collect local files only; in
-that mode `AMQP_URL` and `QUEUE_NAME` are not required. For a local broker, a
+that mode `AMQP_URL` is not required. For a local broker, a
 minimal RabbitMQ container can be started with:
 
 ```bash
@@ -305,6 +310,15 @@ recursively. If both a parent and its child are supplied, the child is removed
 from the root list. For bounded collection, pass `duration=<seconds>` so the
 collector stops and flushes pending CSV/AMQP output cleanly.
 
+Target and system monitoring use `append=True` by default. Reusing an explicit
+`analysis_id` therefore appends new samples to its existing live CSV;
+container availability events are appended to the existing JSONL file. Absolute
+sample timestamps expose any gap between monitoring sessions, and CPU percentage
+starts from a fresh baseline. Pass `append=False` to require completely new
+output. Reuse an ID only to continue the same kind of monitoring because CSV
+schemas are not merged. Command and script execution continue to require new
+output.
+
 Calling `benchmark_targets()` without a PID or container is rejected; use
 `benchmark_system()` for system-only monitoring. With PID targets, monitoring
 stops when any selected root PID exits or the optional duration expires. With
@@ -364,7 +378,7 @@ When the package runs inside a Docker container, `secbench/secbench.py` expects 
 - `SAVE_TO_FILE` (optional)
 - `STREAMING_MODE` (optional)
 - `AMQP_URL` (optional)
-- `QUEUE_NAME` (optional)
+- `QUEUE_EXPIRATION_MINUTES` (optional; defaults to 50)
 
 In that mode, the tool benchmarks the configured script or command, then writes:
 
@@ -379,6 +393,13 @@ value returned by container-backed `benchmark_script()` or `benchmark_command()`
 chunk and may be empty. In file-saving mode, the ID-qualified container metrics CSV is the
 complete container time series.
 
+When Docker or gVisor stops a running benchmark with `SIGTERM`, the container
+forwards the signal to SecBench. SecBench terminates the launched process tree,
+captures its available stdout and stderr, flushes the final local and AMQP
+metric batches, and writes execution metadata before the container exits.
+Docker's eventual `SIGKILL` cannot be handled if that graceful cleanup exceeds
+the container stop allowance.
+
 ## Troubleshooting
 
 | Symptom | Check and resolution |
@@ -386,7 +407,7 @@ complete container time series.
 | `Docker-backed monitoring requires a reachable Docker Engine` | Run `docker ps`. Start Docker or fix socket permissions before monitoring container targets or using Docker/gVisor execution. Host-only modes do not require Docker. |
 | `Cannot collect cgroup-v2 telemetry` | Confirm cgroup v2 with `test -f /sys/fs/cgroup/cgroup.controllers`; ensure the Docker user can read the container cgroup files. This is especially important with rootless Docker or a restricted host mount. |
 | `unknown or invalid runtime name: runsc` | Install/register `runsc`, restart Docker, and verify `docker info --format '{{json .Runtimes}}'`. |
-| AMQP connection or queue error | Check `AMQP_URL` and `QUEUE_NAME` in `secbench/.env`, verify the broker is reachable, or set `streaming_mode=False` for local-only collection. |
+| AMQP connection or queue error | Check `AMQP_URL` and `QUEUE_EXPIRATION_MINUTES` in `secbench/.env`, verify the broker is reachable, or set `streaming_mode=False` for local-only collection. If `secbench-<analysis_id>` already exists with incompatible arguments, choose another ID or explicitly delete that queue after preserving any needed messages. |
 | GPU fields are absent | Check `nvidia-smi`; SecBench omits GPU fields when NVML, drivers, or NVIDIA hardware are unavailable. |
 | Node.js or R script fails before monitoring | Confirm `node --version` / `npm --version` or `Rscript --version`, then install the script dependencies. |
 
@@ -461,6 +482,11 @@ directory. Its fields use the standalone
 When live AMQP messages are consumed by the GUI, it writes one flattened file
 per queue as `monitoring_gui/results/<queue_name>.csv`. These GUI files are
 consumer-side copies and are separate from SecBench's local CSV files.
+SecBench owns each `secbench-<analysis_id>` queue and refreshes its expiration
+lease whenever it publishes a metrics batch. The GUI opens queues passively, so
+it reports an error instead of creating a missing experiment queue. Legacy
+queues previously configured through `QUEUE_NAME` are not deleted
+automatically.
 
 ### Execution JSON files
 
@@ -486,12 +512,14 @@ No `result-<analysis_id>.json` file is produced.
    ```bash
    cd monitoring_gui
    ```
-2. Configure `monitoring_gui/.env` with your `AMQP_URL` and `QUEUE_NAME` (matching the benchmark settings).
+2. Configure `monitoring_gui/.env` with the same `AMQP_URL` used by SecBench.
 3. Start the dashboard server:
    ```bash
    python3 run_gui.py
    ```
 4. Access the reactive visual dashboard in your browser at `http://localhost:8050`.
+5. Select the `secbench-<analysis_id>` queue after that experiment has created
+   it. The GUI does not create queues itself.
 
 ---
 

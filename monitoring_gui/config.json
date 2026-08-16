@@ -1,5 +1,5 @@
 {
-  "default_queue": "def",
+  "default_queue": null,
   "available_cpus": 2,
   "refresh_interval_ms": 2000,
   "recent_window": 1000

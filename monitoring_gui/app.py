@@ -186,11 +186,20 @@ def discover_broker_queues(n_clicks, amqp_url, current_queues):
     if not n_clicks:
         return no_update, no_update, no_update
 
-    # Collect candidates from local results & defaults
+    # Local SecBench CSV names provide AMQP fallback candidates when the broker
+    # management API is unavailable.
     csv_files_info = list_csv_files()
-    candidate_queues = list(set([f["filename"].replace(".csv", "") for f in csv_files_info] + ["ariadne_bm", "qwen_bm"]))
+    candidate_queues = list({
+        f["filename"].replace(".csv", "")
+        for f in csv_files_info
+        if f["filename"].startswith("secbench-")
+    })
 
     discovered = fetch_rabbitmq_queues(amqp_url or DEFAULT_AMQP_URL, candidate_queues=candidate_queues)
+    discovered = [
+        queue for queue in discovered
+        if queue.get("name", "").startswith("secbench-")
+    ]
 
     if discovered:
         opts = [{"label": f"{q['name']} ({q.get('messages', 0)} msgs on broker)", "value": q["name"]} for q in discovered]

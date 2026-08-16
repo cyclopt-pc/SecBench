@@ -4,6 +4,7 @@ import os
 import time
 import csv
 import json
+import importlib
 import subprocess
 from types import SimpleNamespace
 import psutil
@@ -77,8 +78,114 @@ class TestInitialization:
         assert bm.streaming_mode is False
         assert isinstance(bm.gpu_available, bool)
 
+    def test_amqp_queue_name_uses_analysis_id(self, secbench_env):
+        bm = SecBench(cwd=str(secbench_env["tmp_path"]))
+        bm._configure_analysis("experiment-42")
+
+        assert bm._amqp_queue_name() == "secbench-experiment-42"
+
+    def test_amqp_queue_name_rejects_more_than_255_bytes(self, secbench_env):
+        bm = SecBench(cwd=str(secbench_env["tmp_path"]))
+        bm._configure_analysis("a" * 247)
+
+        with pytest.raises(ValueError, match="255-byte limit"):
+            bm._amqp_queue_name()
+
+    def test_amqp_queue_expiration_defaults_to_50_minutes(
+        self, secbench_env, monkeypatch
+    ):
+        monkeypatch.delenv("QUEUE_EXPIRATION_MINUTES", raising=False)
+        bm = SecBench(cwd=str(secbench_env["tmp_path"]))
+
+        assert bm._amqp_queue_arguments() == {
+            "x-expires": 3_000_000,
+            "x-queue-type": "classic",
+        }
+
+    def test_amqp_queue_expiration_is_configurable(
+        self, secbench_env, monkeypatch
+    ):
+        monkeypatch.setenv("QUEUE_EXPIRATION_MINUTES", "2.5")
+        bm = SecBench(cwd=str(secbench_env["tmp_path"]))
+
+        assert bm._amqp_queue_arguments()["x-expires"] == 150_000
+
+    @pytest.mark.parametrize("value", ["", "zero", "0", "-1", "nan", "inf"])
+    def test_amqp_queue_expiration_rejects_invalid_values(
+        self, secbench_env, monkeypatch, value
+    ):
+        monkeypatch.setenv("QUEUE_EXPIRATION_MINUTES", value)
+        bm = SecBench(cwd=str(secbench_env["tmp_path"]))
+
+        with pytest.raises(ValueError, match="QUEUE_EXPIRATION_MINUTES"):
+            bm._amqp_queue_arguments()
+
 
 class TestBenchmarkCommand:
+    def test_container_sigterm_uses_graceful_cleanup_path(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        secbench_module = importlib.import_module("secbench.secbench")
+
+        class FakeMonitor:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def start(self):
+                pass
+
+            def join(self):
+                pass
+
+        class FakeManager:
+            @staticmethod
+            def dict(values):
+                return values
+
+        class FakeProcess:
+            pid = 987654
+
+            def __init__(self):
+                self.communicate_calls = 0
+
+            def communicate(self, timeout=None):
+                self.communicate_calls += 1
+                if self.communicate_calls == 1:
+                    raise secbench_module._ContainerStopRequested
+                return b"partial stdout\n", b"partial stderr\n"
+
+            def poll(self):
+                return 0
+
+        fake_process = FakeProcess()
+        bm = SecBench(
+            cwd=str(tmp_path),
+            ishost=False,
+            save_to_file=False,
+            process_timeout=30,
+            process_warning_timeout=30,
+        )
+        monkeypatch.setattr(secbench_module.multiprocessing, "Manager", FakeManager)
+        bm._init_shared_dict()
+        monkeypatch.setattr(bm, "_init_shared_dict", lambda: None)
+        monkeypatch.setattr(secbench_module.multiprocessing, "Process", FakeMonitor)
+        monkeypatch.setattr(
+            secbench_module.psutil, "Popen", lambda *args, **kwargs: fake_process
+        )
+        monkeypatch.setattr(
+            bm, "_terminate_process_tree", lambda process: "graceful"
+        )
+
+        results = bm.benchmark_command("fake-command")
+
+        assert results["exit_status"] == -1
+        assert results["terminated"] is True
+        assert results["std_out"] == "partial stdout\n"
+        assert results["err_out"] == "partial stderr\n"
+        assert "Container-stopped process tree termination: graceful" in (
+            capsys.readouterr().out
+        )
+
     def test_cpu_intensive_happy_path(self, secbench_env, workloads_dir):
         tmp_path = secbench_env["tmp_path"]
         bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
@@ -148,10 +255,24 @@ class TestBenchmarkCommand:
 
     def test_nonexistent_command(self, secbench_env):
         tmp_path = secbench_env["tmp_path"]
-        bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
-        
+        bm = SecBench(interval=0.05, save_to_file=True, cwd=str(tmp_path))
+
         with pytest.raises(FileNotFoundError):
-            bm.benchmark_command("nonexistent_binary_xyz_abc")
+            bm.benchmark_command(
+                "nonexistent_binary_xyz_abc",
+                analysis_id="failed-command-launch",
+            )
+
+        metadata_path = (
+            tmp_path
+            / "results-failed-command-launch"
+            / "metadata-failed-command-launch.json"
+        )
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        assert metadata["exit_status"] == -1
+        assert metadata["execution_start"] == -1
+        assert metadata["execution_end"] == -1
+        assert "nonexistent_binary_xyz_abc" in metadata["err_out"]
 
     def test_env_vars_passthrough(self, secbench_env, workloads_dir):
         tmp_path = secbench_env["tmp_path"]
@@ -186,11 +307,26 @@ class TestBenchmarkScript:
 
     def test_python_wrong_requirements(self, secbench_env, workloads_dir):
         tmp_path = secbench_env["tmp_path"]
-        bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
+        bm = SecBench(interval=0.05, save_to_file=True, cwd=str(tmp_path))
         script_path = workloads_dir / "cpu_intensive.py"
-        
-        results = bm.benchmark_script("python", str(script_path), "nonexistent_reqs.txt")
+
+        results = bm.benchmark_script(
+            "python",
+            str(script_path),
+            "nonexistent_reqs.txt",
+            analysis_id="failed-script-setup",
+        )
         assert results["exit_status"] != 0
+        metadata_path = (
+            tmp_path
+            / "results-failed-script-setup"
+            / "metadata-failed-script-setup.json"
+        )
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        assert metadata["exit_status"] == -1
+        assert metadata["execution_start"] == -1
+        assert metadata["execution_end"] == -1
+        assert "nonexistent_reqs.txt" in metadata["err_out"]
 
 
 class TestBenchmarkTargets:
@@ -267,6 +403,48 @@ class TestBenchmarkTargets:
             proc2.kill()
             proc1.wait()
             proc2.wait()
+
+    def test_target_sessions_append_by_default(
+        self, secbench_env, workloads_dir
+    ):
+        tmp_path = secbench_env["tmp_path"]
+        script_path = workloads_dir / "cpu_intensive.py"
+        analysis_id = "continued-target"
+
+        def run_session():
+            benchmark = SecBench(
+                interval=0.05,
+                save_to_file=True,
+                cwd=str(tmp_path),
+            )
+            process = subprocess.Popen([sys.executable, str(script_path)])
+            try:
+                benchmark.benchmark_targets(
+                    pids=[process.pid],
+                    analysis_id=analysis_id,
+                )
+            finally:
+                process.kill()
+                process.wait()
+
+        run_session()
+        live_path = (
+            tmp_path
+            / f"results-{analysis_id}"
+            / f"live_metrics-{analysis_id}.csv"
+        )
+        with live_path.open(newline="", encoding="utf-8") as live_file:
+            first_rows = list(csv.DictReader(live_file))
+
+        run_session()
+        with live_path.open(newline="", encoding="utf-8") as live_file:
+            combined_rows = list(csv.DictReader(live_file))
+
+        assert first_rows
+        assert len(combined_rows) > len(first_rows)
+        assert int(combined_rows[len(first_rows)]["sample_milliseconds"]) >= int(
+            first_rows[-1]["sample_milliseconds"]
+        )
 
 
 class TestBenchmarkSystem:

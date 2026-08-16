@@ -198,7 +198,7 @@ def make_consumer_panel(default_amqp_url: str, default_queue: Any, default_cpus:
                 )
             ]),
             html.Div(style={"flex": "3", "minWidth": "300px"}, children=[
-                html.Label("Select Queue(s) to Consume", style={"color": TEXT_DIM, "fontSize": "12px", "marginBottom": "4px", "display": "block"}),
+                html.Label("Select SecBench Experiment Queue(s)", style={"color": TEXT_DIM, "fontSize": "12px", "marginBottom": "4px", "display": "block"}),
                 dcc.Dropdown(
                     id="queue-name-dropdown",
                     options=initial_opts,

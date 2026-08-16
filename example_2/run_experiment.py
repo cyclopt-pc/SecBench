@@ -89,14 +89,13 @@ def main():
     # Set up SecBench Combined-Target monitoring
     cwd_dir = os.path.join(repo_root, "example_2", "app")
     os.makedirs(cwd_dir, exist_ok=True)
-    os.environ["QUEUE_NAME"] = "exp_2" # Set default queue name
 
     bm = SecBench(
         interval=0.1,          # 100ms sampling rate
         cwd=cwd_dir,
         ishost=True,
         save_to_file=True,
-        streaming_mode=True,   # Stream to AMQP queue 'exp_2'
+        streaming_mode=True,   # Stream to AMQP queue 'secbench-exp-2'
     )
 
     print("\nStarting SecBench Combined-Target monitoring loop...")

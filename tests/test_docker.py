@@ -91,6 +91,10 @@ class TestSecureDockerfileVersions:
         assert 'ENV BENCHMARK_MODE="command"' in contents
         assert "COPY experiment ./experiment" in contents
         assert 'RUN cd "experiment" && sh "setup.sh"' in contents
+        assert "trap forward_stop TERM INT" in contents
+        assert 'kill -TERM \\"$secbench_pid\\"' in contents
+        assert "python3 secbench.py &" in contents
+        assert 'wait \\"$secbench_pid\\"' in contents
 
     def test_internal_command_environment_cannot_be_overridden(self, tmp_path):
         bm = SecBench(cwd=str(tmp_path), execution_environment="docker")
@@ -108,6 +112,25 @@ class TestSecureDockerfileVersions:
         assert environment["BENCHMARK_MODE"] == "command"
         assert environment["BENCHMARK_COMMAND"] == "./application"
         assert environment["APP_VALUE"] == "kept"
+
+    def test_streaming_container_environment_uses_expiration_not_queue_name(
+        self, tmp_path, monkeypatch
+    ):
+        monkeypatch.setenv("AMQP_URL", "amqp://rabbitmq.example/vhost")
+        monkeypatch.setenv("QUEUE_NAME", "legacy-name")
+        monkeypatch.setenv("QUEUE_EXPIRATION_MINUTES", "75")
+        bm = SecBench(
+            cwd=str(tmp_path),
+            execution_environment="docker",
+            streaming_mode=True,
+        )
+        bm._configure_analysis("container-stream")
+
+        environment = bm._docker_runtime_environment({}, "script")
+
+        assert environment["AMQP_URL"] == "amqp://rabbitmq.example/vhost"
+        assert environment["QUEUE_EXPIRATION_MINUTES"] == "75"
+        assert "QUEUE_NAME" not in environment
 
     def test_container_main_selects_command_mode(self, tmp_path, monkeypatch):
         secbench_module = importlib.import_module("secbench.secbench")
@@ -147,6 +170,60 @@ class TestSecureDockerfileVersions:
         assert ("command", "./application --value quoted", "inner-command") in calls
         assert (tmp_path / "results" / "statistics-inner-command.json").is_file()
         assert (tmp_path / "results" / "metadata-inner-command.json").is_file()
+
+    def test_container_main_preserves_metadata_on_failed_execution(
+        self, tmp_path, monkeypatch
+    ):
+        secbench_module = importlib.import_module("secbench.secbench")
+
+        class FakeSecBench:
+            def __init__(self, **kwargs):
+                pass
+
+            def benchmark_command(self, command, analysis_id=None):
+                return {"exit_status": -1}
+
+            def benchmark_script(self, *args, **kwargs):
+                raise AssertionError("script mode must not run")
+
+            def load_metrics_from_csv(self):
+                raise AssertionError("failed executions must not load metrics")
+
+            def get_metadata(self):
+                return {
+                    "execution_start": 100,
+                    "execution_end": 200,
+                    "exit_status": -1,
+                    "terminated": True,
+                    "std_out": "partial output",
+                    "err_out": "timed out",
+                }
+
+        results_folder = tmp_path / "results"
+        monkeypatch.setattr(secbench_module, "SecBench", FakeSecBench)
+        monkeypatch.setenv("BENCHMARK_MODE", "command")
+        monkeypatch.setenv("BENCHMARK_COMMAND", "./application")
+        monkeypatch.setenv("ANALYSIS_ID", "failed-inner-command")
+        monkeypatch.setenv("EXPERIMENT_WORKDIR", str(tmp_path))
+        monkeypatch.setenv("RESULTS_FOLDER", str(results_folder))
+        monkeypatch.setenv("PROCESS_TIMEOUT", "30")
+        monkeypatch.setenv("PROCESS_WARNING_TIMEOUT", "10")
+        monkeypatch.setenv("SAVE_TO_FILE", "1")
+
+        secbench_module.main()
+
+        metadata = json.loads(
+            (results_folder / "metadata-failed-inner-command.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        assert metadata["exit_status"] == -1
+        assert metadata["terminated"] is True
+        assert metadata["std_out"] == "partial output"
+        assert metadata["err_out"] == "timed out"
+        assert not (
+            results_folder / "statistics-failed-inner-command.json"
+        ).exists()
 
     def test_benchmark_script_dispatches_to_configured_container_runtime(
         self, tmp_path, monkeypatch
@@ -271,6 +348,9 @@ class TestSecureDockerfileVersions:
 
         contents = Path(dockerfile).read_text(encoding="utf-8")
         assert f"FROM python:{language_version}" in contents
+        assert "trap forward_stop TERM INT" in contents
+        assert 'kill -TERM \\"$secbench_pid\\"' in contents
+        assert "python3 secbench.py &" in contents
 
 @pytest.mark.skipif(not is_docker_available(), reason="Docker is not available")
 class TestDockerOperations:

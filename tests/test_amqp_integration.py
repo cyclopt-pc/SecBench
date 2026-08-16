@@ -49,13 +49,23 @@ class TestAMQPIntegration:
         print(f"Stopping RabbitMQ container: {self.container_name}")
         subprocess.run(["docker", "rm", "-f", self.container_name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
+    @staticmethod
+    def _declare_queue(queue_name):
+        params = pika.ConnectionParameters(host="localhost", port=5672)
+        connection = pika.BlockingConnection(params)
+        channel = connection.channel()
+        channel.queue_declare(queue=queue_name, durable=True)
+        connection.close()
+
     def test_publisher_sends_metrics(self, secbench_env, workloads_dir, monkeypatch):
         tmp_path = secbench_env["tmp_path"]
-        
+
         # Configure environment variables for SecBench to stream to the local RabbitMQ
         monkeypatch.setenv("AMQP_URL", "amqp://guest:guest@localhost:5672/%2F")
-        monkeypatch.setenv("QUEUE_NAME", "test_publisher_queue")
+        monkeypatch.setenv("QUEUE_EXPIRATION_MINUTES", "50")
         monkeypatch.setenv("UPDATE_INTERVAL", "1")
+        analysis_id = "publisher-test"
+        queue_name = f"secbench-{analysis_id}"
 
         bm = SecBench(
             interval=0.1,
@@ -66,7 +76,10 @@ class TestAMQPIntegration:
         script_path = workloads_dir / "cpu_intensive.py"
 
         # Run target command to publish some metrics
-        bm.benchmark_command(f"{sys.executable} {script_path}")
+        bm.benchmark_command(
+            f"{sys.executable} {script_path}",
+            analysis_id=analysis_id,
+        )
 
         # Check publisher queue contents
         params = pika.ConnectionParameters(host='localhost', port=5672)
@@ -76,7 +89,10 @@ class TestAMQPIntegration:
         # Retrieve messages
         messages = []
         for _ in range(10):
-            method_frame, header_frame, body = channel.basic_get(queue="test_publisher_queue", auto_ack=True)
+            method_frame, header_frame, body = channel.basic_get(
+                queue=queue_name,
+                auto_ack=True,
+            )
             if method_frame:
                 messages.append(json.loads(body.decode('utf-8')))
             else:
@@ -93,25 +109,13 @@ class TestAMQPIntegration:
         tmp_path = secbench_env["tmp_path"]
         results_dir = secbench_env["results_dir"]
 
-        queue_name = "test_roundtrip_queue"
+        analysis_id = "roundtrip-test"
+        queue_name = f"secbench-{analysis_id}"
         amqp_url = "amqp://guest:guest@localhost:5672/%2F"
 
-        # 1. Start the receiver (SingleConsumerThread) in the background
-        consumer = SingleConsumerThread(
-            amqp_url=amqp_url,
-            queue_name=queue_name,
-            available_cpus=1,
-            results_dir=str(results_dir)
-        )
-        consumer.start()
-
-        # 2. Wait for consumer to show RUNNING or CONNECTING
-        time.sleep(1.0)
-        assert consumer.is_running()
-
-        # 3. Publish metrics from SecBench
+        # 1. Publish metrics so SecBench creates the experiment-owned queue.
         monkeypatch.setenv("AMQP_URL", amqp_url)
-        monkeypatch.setenv("QUEUE_NAME", queue_name)
+        monkeypatch.setenv("QUEUE_EXPIRATION_MINUTES", "50")
         monkeypatch.setenv("UPDATE_INTERVAL", "1")
 
         bm = SecBench(
@@ -121,16 +125,30 @@ class TestAMQPIntegration:
             cwd=str(tmp_path)
         )
         script_path = workloads_dir / "cpu_intensive.py"
-        bm.benchmark_command(f"{sys.executable} {script_path}")
+        bm.benchmark_command(
+            f"{sys.executable} {script_path}",
+            analysis_id=analysis_id,
+        )
 
-        # 4. Wait for consumer to process the published messages
+        # 2. Start the passive receiver after the queue exists.
+        consumer = SingleConsumerThread(
+            amqp_url=amqp_url,
+            queue_name=queue_name,
+            available_cpus=1,
+            results_dir=str(results_dir)
+        )
+        consumer.start()
+
+        # 3. Wait for the consumer to process the queued messages.
+        time.sleep(1.0)
+        assert consumer.is_running()
         time.sleep(2.0)
 
-        # 5. Stop the consumer
+        # 4. Stop the consumer
         consumer.stop()
         assert not consumer.is_running()
 
-        # 6. Verify that consumer created CSV and parsed it correctly
+        # 5. Verify that consumer created CSV and parsed it correctly
         csv_file = results_dir / f"{queue_name}.csv"
         assert csv_file.exists()
         
@@ -151,6 +169,7 @@ class TestAMQPIntegration:
     def test_consumer_handles_empty_queue(self):
         queue_name = "test_empty_queue"
         amqp_url = "amqp://guest:guest@localhost:5672/%2F"
+        self._declare_queue(queue_name)
 
         consumer = SingleConsumerThread(
             amqp_url=amqp_url,
@@ -173,6 +192,8 @@ class TestAMQPIntegration:
     def test_multi_queue_consumer(self, secbench_env):
         results_dir = secbench_env["results_dir"]
         amqp_url = "amqp://guest:guest@localhost:5672/%2F"
+        self._declare_queue("q1")
+        self._declare_queue("q2")
 
         manager = MultiQueueConsumerManager()
         manager.start_all(
@@ -196,3 +217,35 @@ class TestAMQPIntegration:
         manager.stop_all()
         assert not manager.is_running()
         assert manager.get_status()["overall_status"] == "STOPPED"
+
+    def test_experiment_queue_expires_with_its_messages(
+        self, secbench_env, monkeypatch
+    ):
+        monkeypatch.setenv(
+            "AMQP_URL", "amqp://guest:guest@localhost:5672/%2F"
+        )
+        monkeypatch.setenv("QUEUE_EXPIRATION_MINUTES", "0.01")
+        benchmark = SecBench(
+            streaming_mode=True,
+            save_to_file=False,
+            cwd=str(secbench_env["tmp_path"]),
+        )
+        benchmark._configure_analysis("expiry-test")
+        queue_name = "secbench-expiry-test"
+
+        connection, channel = benchmark._connect_to_AMQP()
+        assert connection is not None
+        channel.basic_publish(exchange="", routing_key=queue_name, body=b"pending")
+        connection.close()
+
+        # Declaring or checking the queue renews its expiration lease, including
+        # passive declarations. Leave it completely untouched before probing.
+        time.sleep(5)
+        probe = pika.BlockingConnection(
+            pika.ConnectionParameters(host="localhost", port=5672)
+        )
+        probe_channel = probe.channel()
+        with pytest.raises(pika.exceptions.ChannelClosedByBroker):
+            probe_channel.queue_declare(queue=queue_name, passive=True)
+        if probe.is_open:
+            probe.close()

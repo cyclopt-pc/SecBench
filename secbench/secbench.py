@@ -26,6 +26,7 @@ import math
 import json
 import csv
 import re
+import signal
 import uuid
 import pika
 
@@ -53,6 +54,16 @@ else:
 
 load_dotenv(dotenv_path=os.path.join(os.path.dirname(__file__), '.env'), override=True)
 
+
+class _ContainerStopRequested(Exception):
+    """Interrupt a container workload so SecBench can flush its outputs."""
+
+
+def _raise_container_stop_requested(_signum, _frame):
+    """Convert Docker's SIGTERM into SecBench's graceful termination path."""
+    raise _ContainerStopRequested
+
+
 class SecBench(DockerManager):
     """
     Performance benchmarking engine for monitoring source code or shell commands execution.
@@ -61,6 +72,10 @@ class SecBench(DockerManager):
     running in host or containerized environments. Supports real-time metrics collection,
     statistical analysis, and timeout handling.
     """
+    AMQP_QUEUE_PREFIX = "secbench-"
+    DEFAULT_QUEUE_EXPIRATION_MINUTES = 50.0
+    MAX_AMQP_QUEUE_NAME_BYTES = 255
+
     def __init__(self, interval=0.1, cwd='.', ishost=True, execution_environment='host',
                  root_folder_path='.', process_timeout=3600, process_warning_timeout=1200,
                  cpu_limit=4, mem_limit='8g', exclude_non_aggregated=False,
@@ -187,11 +202,54 @@ class SecBench(DockerManager):
             runtime_env['BENCHMARK_COMMAND'] = command
         if self.streaming_mode:
             amqp_url = os.environ.get('AMQP_URL', '')
-            queue_name = os.environ.get('QUEUE_NAME', '')
-            if amqp_url and queue_name:
+            if amqp_url:
+                self._amqp_queue_name()
+                self._amqp_queue_arguments()
                 runtime_env['AMQP_URL'] = amqp_url
-                runtime_env['QUEUE_NAME'] = queue_name
+                runtime_env['QUEUE_EXPIRATION_MINUTES'] = os.environ.get(
+                    'QUEUE_EXPIRATION_MINUTES',
+                    str(self.DEFAULT_QUEUE_EXPIRATION_MINUTES),
+                )
         return runtime_env
+
+    def _amqp_queue_name(self):
+        """Return the run-qualified RabbitMQ queue name."""
+        if self.analysis_id is None:
+            raise ValueError("analysis_id must be configured before AMQP streaming")
+        queue_name = f"{self.AMQP_QUEUE_PREFIX}{self.analysis_id}"
+        if len(queue_name.encode("utf-8")) > self.MAX_AMQP_QUEUE_NAME_BYTES:
+            raise ValueError(
+                "The AMQP queue name exceeds RabbitMQ's 255-byte limit; "
+                "use an analysis_id of at most 246 ASCII characters."
+            )
+        return queue_name
+
+    def _amqp_queue_arguments(self):
+        """Build RabbitMQ queue arguments from the streaming environment."""
+        raw_minutes = os.environ.get(
+            'QUEUE_EXPIRATION_MINUTES',
+            str(self.DEFAULT_QUEUE_EXPIRATION_MINUTES),
+        )
+        try:
+            expiration_minutes = float(raw_minutes)
+        except (TypeError, ValueError) as error:
+            raise ValueError(
+                "QUEUE_EXPIRATION_MINUTES must be a positive number"
+            ) from error
+        if not math.isfinite(expiration_minutes) or expiration_minutes <= 0:
+            raise ValueError(
+                "QUEUE_EXPIRATION_MINUTES must be a positive number"
+            )
+        expiration_ms = int(expiration_minutes * 60 * 1000)
+        if expiration_ms <= 0:
+            raise ValueError(
+                "QUEUE_EXPIRATION_MINUTES is too small; it must convert to at "
+                "least one millisecond"
+            )
+        return {
+            'x-expires': expiration_ms,
+            'x-queue-type': 'classic',
+        }
 
     def _run_docker_benchmark(self, analysis_id, dockerfile_path,
                               results_folder_path, env_vars):
@@ -570,12 +628,27 @@ class SecBench(DockerManager):
             print('Installing R requirements ...')
             success, command = self.install_R_dependencies(main_script=main_script)
         else:
-            return results
+            command = f"Unsupported script language: {language}"
 
-        if success is not True:
-            self.shared_process_dict['err_out'] = command
-        elif command is None:
-            self.shared_process_dict['err_out'] = "Command is NONE"
+        if success is not True or command is None:
+            error = command if success is not True else "Command is NONE"
+            self.shared_process_dict.update({
+                "target_process_pid": -1,
+                "execution_start": -1,
+                "execution_end": -1,
+                "sample_milliseconds": deque([]),
+                "cpu_percentages": deque([]),
+                "memory_values": deque([]),
+                "io_values": deque([]),
+                "exit_status": -1,
+                "std_out": None,
+                "err_out": str(error),
+                "terminated": False,
+                "skip_benchmarking": True,
+            })
+            if self.save_to_file:
+                self._export_metadata_json()
+            results = self.get_raw_results()
         else:
             results = self.benchmark_command(command, env_vars, analysis_id=analysis_id)
 
@@ -585,8 +658,8 @@ class SecBench(DockerManager):
             if os.path.exists(folder_path):
                 shutil.rmtree(folder_path)
         elif language == 'r':
-            script_path = command.split()
-            if script_path[0] == "Rscript":
+            script_path = command.split() if isinstance(command, str) else []
+            if len(script_path) > 1 and script_path[0] == "Rscript":
                 os.remove(script_path[1])
             if os.path.exists(folder_path) and not renv_exists:
                 shutil.rmtree(folder_path)
@@ -664,8 +737,26 @@ class SecBench(DockerManager):
         process_env.update(env_vars)
 
         print("Starting target process")
-        master_process = psutil.Popen(commands_list, stdout=subprocess.PIPE,
-                                      stderr=subprocess.PIPE, cwd=self.cwd, env=process_env)
+        try:
+            master_process = psutil.Popen(
+                commands_list,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                cwd=self.cwd,
+                env=process_env,
+            )
+        except (OSError, ValueError) as error:
+            self.shared_process_dict["execution_start"] = -1
+            self.shared_process_dict["execution_end"] = -1
+            self.shared_process_dict["exit_status"] = -1
+            self.shared_process_dict["terminated"] = False
+            self.shared_process_dict["std_out"] = None
+            self.shared_process_dict["err_out"] = str(error)
+            self.shared_process_dict["skip_benchmarking"] = True
+            hardware_usage_monitor.join()
+            if self.save_to_file and not self.is_docker_exec:
+                self._export_metadata_json()
+            raise
         execution_start = current_milli_time()
 
         if not self.shared_process_dict["skip_benchmarking"]:
@@ -681,16 +772,29 @@ class SecBench(DockerManager):
                                         args=(master_process, stop_flag))
         timer_thread.start()
 
+        # Docker stop sends SIGTERM to the container entrypoint. The generated
+        # wrapper forwards it to this process so the target and metric collector
+        # can finish cleanly instead of losing their final buffered output.
+        previous_sigterm_handler = None
+        if (self.is_docker_exec and
+                threading.current_thread() is threading.main_thread()):
+            previous_sigterm_handler = signal.getsignal(signal.SIGTERM)
+            signal.signal(signal.SIGTERM, _raise_container_stop_requested)
+
         # Wait for the target process to finish
         try:
             outdata, errdata = master_process.communicate(timeout=self.process_timeout)
-        except subprocess.TimeoutExpired as timeout_error:
+        except (subprocess.TimeoutExpired, _ContainerStopRequested) as stop_error:
             termination_mode = self._terminate_process_tree(master_process)
             try:
                 outdata, errdata = master_process.communicate(timeout=1)
             except (subprocess.TimeoutExpired, ValueError):
-                outdata = timeout_error.output or b''
-                errdata = timeout_error.stderr or b''
+                if isinstance(stop_error, subprocess.TimeoutExpired):
+                    outdata = stop_error.output or b''
+                    errdata = stop_error.stderr or b''
+                else:
+                    outdata = b''
+                    errdata = b''
 
             outdata = self._decode_subprocess_output(outdata)
             errdata = self._decode_subprocess_output(errdata)
@@ -699,7 +803,11 @@ class SecBench(DockerManager):
             self.shared_process_dict['terminated'] = True
             self.shared_process_dict['std_out'] = outdata
             self.shared_process_dict['err_out'] = errdata
-            print(f"Timed-out process tree termination: {termination_mode}")
+            stop_reason = (
+                "Timed-out" if isinstance(stop_error, subprocess.TimeoutExpired)
+                else "Container-stopped"
+            )
+            print(f"{stop_reason} process tree termination: {termination_mode}")
         else:
             outdata = self._decode_subprocess_output(outdata)
             errdata = self._decode_subprocess_output(errdata)
@@ -710,6 +818,9 @@ class SecBench(DockerManager):
             self.shared_process_dict['terminated'] = False
             self.shared_process_dict['std_out'] = outdata
             self.shared_process_dict['err_out'] = errdata
+        finally:
+            if previous_sigterm_handler is not None:
+                signal.signal(signal.SIGTERM, previous_sigterm_handler)
 
         print("Target process finished")
 
@@ -781,7 +892,7 @@ class SecBench(DockerManager):
 
         return "forced" if forced else "graceful"
 
-    def benchmark_system(self, analysis_id=None):
+    def benchmark_system(self, analysis_id=None, append=True):
         """
         Monitor whole-system hardware usage with no target process.
 
@@ -792,12 +903,15 @@ class SecBench(DockerManager):
         Args:
             analysis_id (str, optional): Run identifier used in output paths.
               A unique identifier is generated when omitted.
+            append (bool, optional): Append to existing system telemetry for
+              this ID. Defaults to ``True``.
 
         Returns:
             dict: Raw results containing system-wide metrics.
         """
         self._configure_analysis(analysis_id)
-        self._require_new_analysis_output()
+        if not append:
+            self._require_new_analysis_output()
         self._setup_secbench()
         self._init_shared_dict()
 
@@ -834,7 +948,7 @@ class SecBench(DockerManager):
         return self.get_raw_results()
 
     def benchmark_targets(self, pids=None, containers=None, duration=None,
-                          analysis_id=None):
+                          analysis_id=None, append=True):
         """
         Monitor existing host processes, Docker containers, or both.
 
@@ -849,6 +963,8 @@ class SecBench(DockerManager):
                 exits and container-only monitoring ends on Ctrl+C.
             analysis_id (str, optional): Run identifier used in output paths.
               A unique identifier is generated when omitted.
+            append (bool, optional): Append to existing target telemetry for
+              this ID. Defaults to ``True``.
 
         Returns:
             dict: Raw process/system results plus container and compatible aggregate
@@ -887,7 +1003,8 @@ class SecBench(DockerManager):
 
         valid_pids = self._independent_root_pids(valid_pids)
         self._configure_analysis(analysis_id)
-        self._require_new_analysis_output()
+        if not append:
+            self._require_new_analysis_output()
 
         if containers:
             client = self._require_docker() if any(isinstance(container, str) for container in containers) else None
@@ -2097,6 +2214,9 @@ class SecBench(DockerManager):
         print('Setting up the SecBench environment')
         if self.analysis_id is None:
             self._configure_analysis()
+        if self.streaming_mode and os.environ.get('AMQP_URL'):
+            self.queue_name = self._amqp_queue_name()
+            self._amqp_queue_arguments()
         os.makedirs(self.results_folder_path, exist_ok=True)
 
     def _read_io(self, p):
@@ -2288,7 +2408,7 @@ class SecBench(DockerManager):
                 column_specs.append((key, 'json', None))
 
         # Write header only if file does not exist yet
-        write_header = not os.path.exists(csv_path)
+        write_header = not os.path.exists(csv_path) or os.path.getsize(csv_path) == 0
 
         with open(csv_path, 'a', newline='') as f:
             writer = csv.writer(f)
@@ -2416,20 +2536,39 @@ class SecBench(DockerManager):
             self.shared_process_dict[key] = local_metrics[key]
 
     def _connect_to_AMQP(self):
+        connection = None
         try:
             self.amqp_url = os.environ.get('AMQP_URL')
-            self.queue_name = os.environ.get('QUEUE_NAME')
-            if not self.amqp_url or not self.queue_name:
-                print("AMQP connection skipped: AMQP_URL or QUEUE_NAME environment variable not set")
+            if not self.amqp_url:
+                print("AMQP connection skipped: AMQP_URL environment variable not set")
                 return None, None
+            self.queue_name = self._amqp_queue_name()
+            queue_arguments = self._amqp_queue_arguments()
             params = pika.URLParameters(self.amqp_url)
             params.heartbeat = 10
             params.blocked_connection_timeout = 5
             connection = pika.BlockingConnection(params)
             channel = connection.channel()
-            channel.queue_declare(queue=self.queue_name, durable=True)
-            print("Successfully connected to AMQP server")
+            channel.queue_declare(
+                queue=self.queue_name,
+                durable=True,
+                auto_delete=False,
+                arguments=queue_arguments,
+            )
+            print(
+                "Successfully connected to AMQP server; publishing to queue "
+                f"'{self.queue_name}'"
+            )
             return connection, channel
+        except pika.exceptions.ChannelClosedByBroker as e:
+            if connection is not None and getattr(connection, "is_open", False):
+                connection.close()
+            print(
+                "AMQP queue declaration failed. If this experiment queue already "
+                "exists with different settings, choose another analysis_id or "
+                f"delete that queue explicitly. Broker response: {e}"
+            )
+            return None, None
         except pika.exceptions.AMQPConnectionError as e:
             print(f"Failed to connect to AMQP server: {e}")
             return None, None
@@ -2466,6 +2605,15 @@ class SecBench(DockerManager):
         # If connected, publish cached metric chunks in FIFO order
         if connection and channel and getattr(channel, "is_open", False):
             try:
+                # RabbitMQ publishing alone does not renew a queue-expiration
+                # lease. Redeclaring immediately before a batch keeps an active
+                # experiment queue alive without adding work to each sample.
+                channel.queue_declare(
+                    queue=self.queue_name,
+                    durable=True,
+                    auto_delete=False,
+                    arguments=self._amqp_queue_arguments(),
+                )
                 while amqp_buffer:
                     item = amqp_buffer[0]
                     channel.basic_publish(
@@ -2534,6 +2682,10 @@ def main() -> None:
         relative to the working directory.
     - RESULTS_FOLDER: The folder where the results, statistics, and metadata will be saved,
         relative to the working directory.
+    Optional streaming variables:
+    - AMQP_URL: RabbitMQ connection URL.
+    - QUEUE_EXPIRATION_MINUTES: Positive queue inactivity period; defaults to 50.
+      The queue name is derived from ANALYSIS_ID.
     """
 
     BENCHMARK_MODE = os.getenv('BENCHMARK_MODE', 'script')
@@ -2546,6 +2698,7 @@ def main() -> None:
     LANGUAGE = os.getenv('LANGUAGE')
     PROCESS_TIMEOUT = int(os.getenv('PROCESS_TIMEOUT'))
     PROCESS_WARNING_TIMEOUT = int(os.getenv('PROCESS_WARNING_TIMEOUT'))
+    SAVE_TO_FILE = os.getenv('SAVE_TO_FILE', '1') == '1'
 
     bm = SecBench(
         interval=0.1,
@@ -2553,7 +2706,7 @@ def main() -> None:
         ishost=False,
         process_timeout=PROCESS_TIMEOUT,
         process_warning_timeout=PROCESS_WARNING_TIMEOUT,
-        save_to_file=os.getenv('SAVE_TO_FILE', '1') == '1',
+        save_to_file=SAVE_TO_FILE,
         streaming_mode=os.getenv('STREAMING_MODE', '0') == '1'
     )
     if BENCHMARK_MODE == 'script':
@@ -2574,21 +2727,27 @@ def main() -> None:
         )
     else:
         raise ValueError(f"Unsupported BENCHMARK_MODE: {BENCHMARK_MODE}")
+
+    # Preserve execution details even when the workload timed out or otherwise
+    # failed. Statistics may require completed metric samples, but metadata does
+    # not and is especially useful on unsuccessful runs.
+    if SAVE_TO_FILE:
+        os.makedirs(RESULTS_FOLDER, exist_ok=True)
+        with open(os.path.join(RESULTS_FOLDER, f'metadata-{ANALYSIS_ID}.json'), 'w') as f:
+            json.dump(bm.get_metadata(), f, indent=4)
+
     if result.get('exit_status') == -1:
+        return
+    if not SAVE_TO_FILE:
         return
 
     # Reconstruct metrics from the run-qualified live CSV to compute statistics
     bm.load_metrics_from_csv()
 
     statistics = bm.get_statistics_basic(with_raw=True)
-    metadata = bm.get_metadata()
-
-    os.makedirs(RESULTS_FOLDER, exist_ok=True)
 
     with open(os.path.join(RESULTS_FOLDER, f'statistics-{ANALYSIS_ID}.json'), 'w') as f:
         json.dump(statistics, f, indent=4)
-    with open(os.path.join(RESULTS_FOLDER, f'metadata-{ANALYSIS_ID}.json'), 'w') as f:
-        json.dump(metadata, f, indent=4)
 
 if __name__ == "__main__":
     main()

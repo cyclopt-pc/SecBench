@@ -25,8 +25,15 @@ RUN pip install --prefer-binary -q -r requirements_secbench_docker.txt
 RUN cd "{{ execution_folder_name }}" && sh "{{ setup_script }}"
 {% endif %}
 
-# Run SecBench and fix file ownership after execution.
+# Run SecBench, forward Docker stop to it, and fix file ownership after execution.
 CMD ["sh", "-c", "\
+    forward_stop() { \
+        kill -TERM \"$secbench_pid\" 2>/dev/null || true; \
+        wait \"$secbench_pid\" 2>/dev/null || true; \
+    }; \
+    trap forward_stop TERM INT; \
     trap 'chown -R ${HOST_UID:-1000}:${HOST_GID:-1000} ${RESULTS_FOLDER} 2>/dev/null || true' EXIT; \
-    python3 secbench.py\
+    python3 secbench.py & \
+    secbench_pid=$!; \
+    wait \"$secbench_pid\"\
 "]
