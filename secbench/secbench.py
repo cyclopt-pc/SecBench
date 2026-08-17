@@ -75,6 +75,7 @@ class SecBench(DockerManager):
     AMQP_QUEUE_PREFIX = "secbench-"
     DEFAULT_QUEUE_EXPIRATION_MINUTES = 50.0
     MAX_AMQP_QUEUE_NAME_BYTES = 255
+    CONTAINER_TIMEOUT_GRACE_SECONDS = 60
 
     def __init__(self, interval=0.1, cwd='.', ishost=True, execution_environment='host',
                  root_folder_path='.', process_timeout=3600, process_warning_timeout=1200,
@@ -265,7 +266,7 @@ class SecBench(DockerManager):
                     image,
                     results_folder_path,
                     analysis_id,
-                    self.process_timeout,
+                    self.process_timeout + self.CONTAINER_TIMEOUT_GRACE_SECONDS,
                     env_vars,
                 )
             )

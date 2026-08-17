@@ -17,6 +17,38 @@ from conftest import is_docker_available, is_gvisor_available
 
 
 class TestSecureDockerfileVersions:
+    def test_outer_container_timeout_includes_finalization_grace(
+        self, tmp_path, monkeypatch
+    ):
+        bm = SecBench(
+            cwd=str(tmp_path),
+            execution_environment="docker-gvisor",
+            process_timeout=500,
+        )
+        image = object()
+        container = object()
+        received = {}
+
+        monkeypatch.setattr(bm, "_require_docker", lambda: object())
+        monkeypatch.setattr(
+            bm, "build_docker_image", lambda analysis_id, path: image
+        )
+
+        def fake_run(current_image, output, analysis_id, timeout, env_vars):
+            received["timeout"] = timeout
+            return True, container, b"logs", {}
+
+        monkeypatch.setattr(bm, "run_docker_container", fake_run)
+        monkeypatch.setattr(bm, "remove_docker_container", lambda value: None)
+        monkeypatch.setattr(bm, "remove_docker_image", lambda value: None)
+
+        bm._run_docker_benchmark(
+            "grace-test", "Dockerfile-grace-test", str(tmp_path), {}
+        )
+
+        assert received["timeout"] == 560
+        assert bm.CONTAINER_TIMEOUT_GRACE_SECONDS == 60
+
     def test_benchmark_command_dispatches_to_configured_container_runtime(
         self, tmp_path, monkeypatch
     ):

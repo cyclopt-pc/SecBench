@@ -157,6 +157,16 @@ bm = SecBench(
 | `save_to_file` | `bool` | `True` | Writes collected telemetry to local CSV files. |
 | `streaming_mode` | `bool` | `False` | Enables outbound push streaming of metrics to the AMQP broker. |
 
+For Docker and gVisor execution, `process_timeout` starts when the inner
+SecBench process launches the workload. The host-side emergency wait starts
+shortly after the container starts and uses `process_timeout + 60` seconds.
+This fixed allowance covers container startup and graceful finalization. Image
+building and a command's
+build-time `setup_script` occur before this outer wait, while script dependency
+preparation performed inside the running container is included in it. The
+additional allowance is only a deadline: it does not delay a container that
+finishes normally.
+
 ---
 
 ## Usage Examples
@@ -399,6 +409,9 @@ captures its available stdout and stderr, flushes the final local and AMQP
 metric batches, and writes execution metadata before the container exits.
 Docker's eventual `SIGKILL` cannot be handled if that graceful cleanup exceeds
 the container stop allowance.
+Timed-out secure executions write metadata with `exit_status=-1`,
+`terminated=true`, and any stdout/stderr captured before termination. They do
+not produce a statistics JSON because the workload did not complete.
 
 ## Troubleshooting
 
