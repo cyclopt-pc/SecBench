@@ -368,15 +368,24 @@ class DockerManager:
         if template_variables is None:
             template_variables = {}
 
-        env = Environment(loader=FileSystemLoader([
-            '.',
-            'secbench/utils/templates',
-            'utils/templates',
-            'templates',
-            os.path.join(os.path.dirname(os.path.abspath(__file__)), 'templates')
-        ]))
+        # FP because we are rendering a Dockerfile (plain text), not an HTML page. XSS is not applicable here.
+        env = Environment(  # nosemgrep
+            loader=FileSystemLoader(
+                [
+                    '.',
+                    'secbench/utils/templates',
+                    'utils/templates',
+                    'templates',
+                    os.path.join(
+                        os.path.dirname(os.path.abspath(__file__)), 'templates'
+                    ),
+                ],
+                encoding='utf-8',
+            )
+        )
         template = env.get_template(template_name)
-        output = template.render(
+        # FP because rendering into a Dockerfile cannot execute JavaScript in a browser.
+        output = template.render(  # nosemgrep
             language=language,
             language_version=language_version,
             env_vars=env_variables,
