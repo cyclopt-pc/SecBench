@@ -306,11 +306,15 @@ the process fields:
 ```python
 results["memory_values"]       # PID tree only
 results["container_metrics"]   # selected container cgroups
+results["container_app_1_metrics"]  # app-1 cgroup only
+results["container_app_2_metrics"]  # app-2 cgroup only
 results["aggregated_metrics"]  # compatible PID + container calculations
 ```
 
-The two additional fields are present only when at least one requested
-container is accessible. `aggregated_metrics["memory_total_estimate"]` is
+The container fields are present only when at least one requested container is
+accessible. Each selected container receives a name-qualified field of the form
+`container_<safe_name>_metrics` in addition to the existing `container_metrics`
+sum. `aggregated_metrics["memory_total_estimate"]` is
 defined as process PSS plus container `memory.current`; it is an estimate, not
 RSS or VMS. SecBench rejects a monitored PID that is already inside a selected
 container to avoid double counting.
@@ -325,9 +329,9 @@ Target and system monitoring use `append=True` by default. Reusing an explicit
 container availability events are appended to the existing JSONL file. Absolute
 sample timestamps expose any gap between monitoring sessions, and CPU percentage
 starts from a fresh baseline. Pass `append=False` to require completely new
-output. Reuse an ID only to continue the same kind of monitoring because CSV
-schemas are not merged. Command and script execution continue to require new
-output.
+output. Reuse an ID only to continue the same kind of monitoring with the same
+named container targets because CSV schemas are not merged. Command and script
+execution continue to require new output.
 
 Calling `benchmark_targets()` without a PID or container is rejected; use
 `benchmark_system()` for system-only monitoring. With PID targets, monitoring
@@ -392,8 +396,8 @@ When the package runs inside a Docker container, `secbench/secbench.py` expects 
 
 In that mode, the tool benchmarks the configured script or command, then writes:
 
-- `results-<analysis_id>/live_metrics-<analysis_id>.csv`: process-tree and system telemetry collected by the inner SecBench instance.
-- `results-<analysis_id>/container_metrics-<analysis_id>.csv`: cgroup-v2 telemetry collected independently by the host-side container collector.
+- `results-<analysis_id>/live_metrics-<analysis_id>.csv`: process-tree telemetry collected by the inner SecBench instance.
+- `results-<analysis_id>/container_metrics-<analysis_id>.csv`: synchronized host-system and cgroup-v2 telemetry collected independently by the outer host-side collector.
 - `results-<analysis_id>/statistics-<analysis_id>.json`: processed time series and numerical summaries, with the inner raw measurements included under `raw`.
 - `results-<analysis_id>/metadata-<analysis_id>.json`: workload PID, start/end timestamps, exit status, stdout/stderr, and termination flags.
 
@@ -402,6 +406,13 @@ Because container samples are flushed periodically, the `container_metrics`
 value returned by container-backed `benchmark_script()` or `benchmark_command()` contains only the final unflushed
 chunk and may be empty. In file-saving mode, the ID-qualified container metrics CSV is the
 complete container time series.
+
+Each outer CSV row uses one `sample_ms` value for its `sys_*` host fields and
+`container_*` cgroup fields. The reads occur sequentially within that sampling
+iteration, so they share a sampling tick without claiming hardware-level
+simultaneity. The inner benchmarker intentionally does not collect system
+metrics because its `/proc` and network view can be namespaced by Docker or
+gVisor.
 
 When Docker or gVisor stops a running benchmark with `SIGTERM`, the container
 forwards the signal to SecBench. SecBench terminates the launched process tree,
@@ -435,21 +446,27 @@ not produce a statistics JSON because the workload did not complete.
 When `save_to_file=True`, command, target, and system monitoring write
 flattened samples to
 `<cwd>/results-<analysis_id>/live_metrics-<analysis_id>.csv`. Combined-target rows include the
-separate `container_metrics_*` and compatible `aggregated_metrics_*` columns.
+summed `container_metrics_*`, per-container `container_<safe_name>_metrics_*`,
+and compatible `aggregated_metrics_*` columns.
 Command monitoring also writes `metadata-<analysis_id>.json`; host-side
 `benchmark_script()` receives the same file because it runs the prepared script
 through command monitoring. Target and system modes do not create this
 execution-metadata file because SecBench does not launch their monitored targets.
 For example:
 ```csv
-sample_milliseconds,cpu_percentages,memory_values_rss,memory_values_pss,container_metrics_available_containers,container_metrics_memory_current,container_metrics_memory_anon,aggregated_metrics_memory_total_estimate
-1722880000100,2.4,104857600,94371840,2,209715200,157286400,304087040
-1722880000200,2.6,105906176,95420416,1,104857600,78643200,200278016
+sample_milliseconds,cpu_percentages,container_metrics_available_containers,container_metrics_memory_current,container_worker_1_metrics_available,container_worker_1_metrics_memory_current,container_worker_2_metrics_available,container_worker_2_metrics_memory_current,aggregated_metrics_memory_total_estimate
+1722880000100,2.4,2,209715200,True,104857600,True,104857600,304087040
+1722880000200,2.6,1,104857600,True,104857600,False,,200278016
 ```
 
 In the second row, only one of the two selected containers produced a complete
 sample. Its values are still combined with the PID contribution; the unavailable
-container contributes nothing to that row.
+container contributes nothing to that row. Its per-container availability field
+is `False`, while its metric cells are blank so missing telemetry cannot be
+mistaken for zero usage. Every per-container group also contains the exact
+`container_id` and `container_name`; the safe name in the column prefix replaces
+punctuation with underscores, and a short ID is added if two names normalize to
+the same prefix.
 
 The target-monitoring and secure-container names follow cgroup v2 directly:
 
@@ -489,7 +506,8 @@ sections. In the AMQP/GUI CSV, the secure CPU-time fields flatten to
 Secure Docker/gVisor execution additionally writes
 `container_metrics-<analysis_id>.csv` in its `results-<analysis_id>/`
 directory. Its fields use the standalone
-`container_*` names shown above. The inner process/system collector writes
+`container_*` names shown above together with the canonical `sys_*` host names.
+The inner process collector writes
 `live_metrics-<analysis_id>.csv` in the same directory.
 
 When live AMQP messages are consumed by the GUI, it writes one flattened file

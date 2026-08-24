@@ -61,6 +61,20 @@ def _container_tick(cpu_percent=5.0, memory_current=100):
     }
 
 
+def _host_sample():
+    return {
+        "sys_cpu_times": {"user": 11.0},
+        "sys_cpu_percent": 23.5,
+        "sys_cpu_times_percent": {"user": 12.0},
+        "sys_cpu_stats": {"ctx_switches": 101},
+        "sys_cpu_freq": {"current": 2400.0},
+        "sys_virtual_memory": {"used": 4096},
+        "sys_swap_memory": {"used": 512},
+        "sys_disk_io_counters": {"read_bytes": 8192},
+        "sys_net_io_counters": {"bytes_sent": 1024},
+    }
+
+
 def _collect_iterations(benchmark, monkeypatch, containers, iterations):
     benchmark.shared_process_dict = _plain_shared_metrics(benchmark)
     checks = 0
@@ -85,6 +99,19 @@ def test_target_fields_are_conditionally_initialized(tmp_path):
     assert "aggregated_metrics" not in ordinary
     assert targets["container_metrics"] == deque()
     assert targets["aggregated_metrics"] == deque()
+
+
+def test_individual_container_keys_are_safe_and_unique(tmp_path):
+    benchmark = _secbench(tmp_path)
+    containers = [
+        SimpleNamespace(id="aaa111", name="api-worker"),
+        SimpleNamespace(id="bbb222", name="api_worker"),
+    ]
+
+    descriptors = benchmark._individual_container_descriptors(containers)
+
+    assert descriptors[0]["metric_key"] == "container_api_worker_metrics"
+    assert descriptors[1]["metric_key"] == "container_api_worker_bbb222_metrics"
 
 
 def test_target_aggregate_contains_only_compatible_fields(tmp_path):
@@ -275,6 +302,17 @@ def test_target_collection_counts_only_successful_containers(tmp_path, monkeypat
     sample_result = benchmark.shared_process_dict["container_metrics"][0]
     assert sample_result["available_containers"] == 1
     assert sample_result["memory_current"] == 100
+    assert benchmark.shared_process_dict["container_available_metrics"][0] == {
+        "container_id": "available",
+        "container_name": "available",
+        "available": True,
+        **_container_tick(),
+    }
+    unavailable_sample = benchmark.shared_process_dict[
+        "container_unavailable_metrics"
+    ][0]
+    assert unavailable_sample["available"] is False
+    assert unavailable_sample["memory_current"] is None
     assert len(recorded) == 1
 
 
@@ -412,6 +450,10 @@ def test_secure_collector_uses_same_memory_definitions(tmp_path, monkeypatch):
         return connection, channel
 
     monkeypatch.setattr(benchmark, "_send_metrics_to_AMQP", capture_stream)
+    monkeypatch.setattr(
+        "secbench.utils.docker_manager.sample_host_metrics",
+        _host_sample,
+    )
     container_id = "abc"
     cgroup_path = f"/sys/fs/cgroup/system.slice/docker-{container_id}.scope"
     files = {
@@ -472,11 +514,14 @@ def test_secure_collector_uses_same_memory_definitions(tmp_path, monkeypatch):
     assert memory["anon"] == [300]
     assert memory["file"] == [150]
     assert memory["swap"] == [25]
+    assert metrics["sys_cpu_percent"] == [23.5]
+    assert metrics["sys_virtual_memory"] == [{"used": 4096}]
     assert "total" not in memory
     assert "usage" not in memory
     assert "rss" not in memory
     assert "cache" not in memory
     assert len(streamed_chunks) == 1
+    assert streamed_chunks[0]["sys_cpu_percent"] == [23.5]
     assert streamed_chunks[0]["container_cpu_stats"]["user_seconds"] == [0.0006]
     assert streamed_chunks[0]["container_cpu_stats"]["system_seconds"] == [0.0004]
     assert metrics["metadata"]["collector_health"]["status"] == "healthy"
@@ -503,6 +548,8 @@ def test_secure_csv_exports_cpu_user_and_system_seconds(tmp_path):
         "container_network_stats": {},
         "container_pids_stats": {"current": [1]},
     }
+    for key, value in _host_sample().items():
+        metrics[key] = [value]
 
     save_csv(metrics, str(csv_path))
 
@@ -510,6 +557,11 @@ def test_secure_csv_exports_cpu_user_and_system_seconds(tmp_path):
         row = next(csv.DictReader(csv_file))
     assert float(row["container_cpu_user_seconds"]) == 0.0006
     assert float(row["container_cpu_system_seconds"]) == 0.0004
+    assert float(row["sys_cpu_times_user"]) == 11.0
+    assert float(row["sys_cpu_percent"]) == 23.5
+    assert int(row["sys_virtual_memory_used"]) == 4096
+    assert int(row["sys_disk_io_counters_read_bytes"]) == 8192
+    assert int(row["sys_net_io_counters_bytes_sent"]) == 1024
 
 
 def test_secure_csv_tolerates_block_device_series_that_appear_late(tmp_path):
@@ -542,7 +594,10 @@ def test_secure_csv_tolerates_block_device_series_that_appear_late(tmp_path):
 def test_target_dicts_round_trip_through_live_csv(tmp_path):
     benchmark = _secbench(tmp_path)
     benchmark._configure_analysis("target_round_trip")
-    metrics = benchmark._init_metrics(include_container_metrics=True)
+    metrics = benchmark._init_metrics(
+        include_container_metrics=True,
+        individual_container_keys=["container_worker_1_metrics"],
+    )
     metrics["sample_milliseconds"].append(1234)
     metrics["container_metrics"].append({
         "available_containers": 1,
@@ -553,6 +608,13 @@ def test_target_dicts_round_trip_through_live_csv(tmp_path):
     metrics["aggregated_metrics"].append({
         "cpu_percent": 15.5,
         "memory_total_estimate": 700,
+    })
+    metrics["container_worker_1_metrics"].append({
+        "container_id": "abc123",
+        "container_name": "worker-1",
+        "available": True,
+        "cpu_percent": 10.5,
+        "memory_current": 500,
     })
 
     benchmark._export_live_csv(metrics)
@@ -570,6 +632,37 @@ def test_target_dicts_round_trip_through_live_csv(tmp_path):
         "cpu_percent": 15.5,
         "memory_total_estimate": 700,
     }]
+    assert raw["container_worker_1_metrics"] == [{
+        "container_id": "abc123",
+        "container_name": "worker-1",
+        "available": True,
+        "cpu_percent": 10.5,
+        "memory_current": 500,
+    }]
+
+
+def test_unavailable_individual_metrics_round_trip_as_blank_values(tmp_path):
+    benchmark = _secbench(tmp_path)
+    benchmark._configure_analysis("unavailable_round_trip")
+    container = SimpleNamespace(id="abc123", name="worker-1")
+    descriptor = benchmark._individual_container_descriptors([container])[0]
+    metrics = benchmark._init_metrics(
+        include_container_metrics=True,
+        individual_container_keys=[descriptor["metric_key"]],
+    )
+    metrics["sample_milliseconds"].append(1234)
+    metrics[descriptor["metric_key"]].append(
+        benchmark._individual_container_sample(descriptor)
+    )
+
+    benchmark._export_live_csv(metrics)
+    benchmark.shared_process_dict = _plain_shared_metrics(benchmark)
+    benchmark.load_metrics_from_csv()
+
+    sample = benchmark.get_raw_results()[descriptor["metric_key"]][0]
+    assert sample["available"] is False
+    assert sample["memory_current"] is None
+    assert sample["cpu_percent"] is None
 
 
 def test_raw_results_omit_target_fields_when_not_collected(tmp_path):

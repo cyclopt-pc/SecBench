@@ -36,6 +36,7 @@ import queue
 import csv
 import json
 import re
+from .system_metrics import SYSTEM_METRIC_FIELDS, sample_host_metrics
 try:
     import docker
 except ImportError:
@@ -54,12 +55,20 @@ class DockerUnavailableError(RuntimeError):
 class CgroupTelemetryError(RuntimeError):
     """Raised when the host cannot provide the cgroup-v2 telemetry a mode promises."""
 
+
 def save_csv(metrics, path, append=False, start_idx=0):
     """Save the metrics dict to a flat CSV file (one row per sample). Supports light incremental append mode."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
 
+    host_headers = []
+    for metric_name, fields in SYSTEM_METRIC_FIELDS:
+        if fields is None:
+            host_headers.append(metric_name)
+        else:
+            host_headers.extend(f"{metric_name}_{field}" for field in fields)
+
     headers = [
-        "timestamp_s", "sample_ms",
+        "timestamp_s", "sample_ms", *host_headers,
         "container_cpu_usage_ns", "container_cpu_user_seconds", "container_cpu_system_seconds",
         "container_system_cpu_usage_ns", "container_online_cpus", "container_cpu_percent",
         "container_memory_current", "container_memory_peak", "container_memory_limit", "container_memory_percent",
@@ -122,6 +131,18 @@ def save_csv(metrics, path, append=False, start_idx=0):
     pids  = metrics.get("container_pids_stats", metrics.get("pids_stats", {})).get("current", [0] * n)
     sample_ms_list = metrics.get("sample_milliseconds", metrics.get("timestamps_s", []))
 
+    def host_row(index):
+        values = []
+        for metric_name, fields in SYSTEM_METRIC_FIELDS:
+            series = metrics.get(metric_name, [])
+            sample = series[index] if index < len(series) else None
+            if fields is None:
+                values.append("" if sample is None else sample)
+            else:
+                sample = sample if isinstance(sample, dict) else {}
+                values.extend(sample.get(field, "") for field in fields)
+        return values
+
     file_mode = "a" if append else "w"
     write_header = not append or not os.path.exists(path) or os.path.getsize(path) == 0
 
@@ -133,6 +154,7 @@ def save_csv(metrics, path, append=False, start_idx=0):
             writer.writerow([
                 round(metrics["timestamps_s"][i], 4),
                 sample_ms_list[i] if i < len(sample_ms_list) else 0,
+                *host_row(i),
                 cpu.get("cpu_usage", [0] * n)[i],
                 cpu.get("user_seconds", [0] * n)[i], cpu.get("system_seconds", [0] * n)[i],
                 cpu.get("system_cpu_usage", [0] * n)[i],
@@ -444,6 +466,15 @@ class DockerManager:
         return {
             "timestamps_s": [],
             "sample_milliseconds": [],
+            "sys_cpu_times": [],
+            "sys_cpu_percent": [],
+            "sys_cpu_times_percent": [],
+            "sys_cpu_stats": [],
+            "sys_cpu_freq": [],
+            "sys_virtual_memory": [],
+            "sys_swap_memory": [],
+            "sys_disk_io_counters": [],
+            "sys_net_io_counters": [],
             "container_cpu_stats": {
                 "cpu_usage": [], "user_seconds": [], "system_seconds": [],
                 "system_cpu_usage": [],
@@ -656,6 +687,7 @@ class DockerManager:
                 timestamp_s = loop_start - start_time
                 sample_ms = int(loop_start * 1000)
 
+                host_sample = sample_host_metrics()
                 cpu_stats = read_cpu_stats()
                 curr_cpu_ns = cpu_stats["cpu_usage_ns"]
                 curr_sys_ns = read_system_cpu_ns()
@@ -678,6 +710,8 @@ class DockerManager:
 
                 metrics["timestamps_s"].append(timestamp_s)
                 metrics["sample_milliseconds"].append(sample_ms)
+                for key, value in host_sample.items():
+                    metrics[key].append(value)
 
                 metrics["container_cpu_stats"]["cpu_usage"].append(curr_cpu_ns)
                 metrics["container_cpu_stats"]["user_seconds"].append(cpu_stats["user_seconds"])

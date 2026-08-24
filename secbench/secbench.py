@@ -46,11 +46,13 @@ if __name__ == "__main__":
     from utils.timeout_handler import TimeoutHandler
     from utils.venv_installer import VenvInstaller
     from utils.docker_manager import DockerManager, CgroupTelemetryError
+    from utils.system_metrics import sample_host_metrics
 else:
     from .utils.utils import current_milli_time, moving_average, call_attr_safe, add_dict_values, remove_dict_keys, ionice_to_dict, get_dict_safe
     from .utils.timeout_handler import TimeoutHandler
     from .utils.venv_installer import VenvInstaller
     from .utils.docker_manager import DockerManager, CgroupTelemetryError
+    from .utils.system_metrics import sample_host_metrics
 
 load_dotenv(dotenv_path=os.path.join(os.path.dirname(__file__), '.env'), override=True)
 
@@ -76,6 +78,26 @@ class SecBench(DockerManager):
     DEFAULT_QUEUE_EXPIRATION_MINUTES = 50.0
     MAX_AMQP_QUEUE_NAME_BYTES = 255
     CONTAINER_TIMEOUT_GRACE_SECONDS = 60
+    TARGET_CONTAINER_METRIC_FIELDS = (
+        "cpu_percent",
+        "user_seconds",
+        "system_seconds",
+        "memory_current",
+        "memory_anon",
+        "memory_file",
+        "memory_swap",
+        "memory_active_anon",
+        "memory_inactive_anon",
+        "memory_active_file",
+        "memory_inactive_file",
+        "memory_pgfault",
+        "memory_pgmajfault",
+        "io_read_bytes",
+        "io_write_bytes",
+        "io_read_operations",
+        "io_write_operations",
+        "tasks_current",
+    )
 
     def __init__(self, interval=0.1, cwd='.', ishost=True, execution_environment='host',
                  root_folder_path='.', process_timeout=3600, process_warning_timeout=1200,
@@ -1178,7 +1200,8 @@ class SecBench(DockerManager):
 
         return independent
 
-    def _init_metrics(self, system_only=False, include_container_metrics=False):
+    def _init_metrics(self, system_only=False, include_container_metrics=False,
+                      individual_container_keys=None):
         """Initialize a fresh metrics dict with empty deques."""
         metrics = {
             "sample_milliseconds": deque([]),
@@ -1221,7 +1244,58 @@ class SecBench(DockerManager):
         if include_container_metrics:
             metrics["container_metrics"] = deque([])
             metrics["aggregated_metrics"] = deque([])
+            for key in individual_container_keys or []:
+                metrics[key] = deque([])
         return metrics
+
+    @staticmethod
+    def _container_metric_slug(name):
+        """Convert a Docker name into a stable CSV-column component."""
+        slug = re.sub(r"[^A-Za-z0-9]+", "_", str(name)).strip("_").lower()
+        return slug or "container"
+
+    @classmethod
+    def _individual_container_descriptors(cls, containers):
+        """Assign a unique per-container metric namespace for one target run."""
+        descriptors = []
+        used_keys = set()
+        for index, container in enumerate(containers, start=1):
+            container_id = str(getattr(container, "id", container))
+            container_name = str(
+                getattr(container, "name", None) or container_id or f"container_{index}"
+            )
+            slug = cls._container_metric_slug(container_name)
+            key_stem = f"container_{slug}"
+            if f"{key_stem}_metrics" in used_keys:
+                id_slug = cls._container_metric_slug(container_id)[:12]
+                key_stem = f"container_{slug}_{id_slug}"
+            suffix = 2
+            unique_key = f"{key_stem}_metrics"
+            while unique_key in used_keys:
+                unique_key = f"{key_stem}_{suffix}_metrics"
+                suffix += 1
+            used_keys.add(unique_key)
+            descriptors.append({
+                "container": container,
+                "container_id": container_id,
+                "container_name": container_name,
+                "metric_key": unique_key,
+            })
+        return descriptors
+
+    @classmethod
+    def _individual_container_sample(cls, descriptor, available=False,
+                                     values=None):
+        """Build a fixed-schema sample for one selected container."""
+        sample = {
+            "container_id": descriptor["container_id"],
+            "container_name": descriptor["container_name"],
+            "available": bool(available),
+        }
+        sample.update({key: None for key in cls.TARGET_CONTAINER_METRIC_FIELDS})
+        if values:
+            sample.update(values)
+        return sample
 
     @staticmethod
     def _aggregate_target_sample(cpu_percentage, cpu_time_data, memory_data,
@@ -1350,9 +1424,14 @@ class SecBench(DockerManager):
                 print(f"GPU monitoring disabled: {e}")
 
         include_container_metrics = bool(container_objs)
+        individual_containers = self._individual_container_descriptors(container_objs)
+        individual_container_keys = [
+            descriptor["metric_key"] for descriptor in individual_containers
+        ]
         metrics = self._init_metrics(
             system_only=system_only,
             include_container_metrics=include_container_metrics,
+            individual_container_keys=individual_container_keys,
         )
 
         monitoring_process_children_set = set()
@@ -1550,7 +1629,8 @@ class SecBench(DockerManager):
                     }
 
                 # Keep cgroup values separate from the existing process accumulators.
-                for c_obj in container_objs:
+                for descriptor in individual_containers:
+                    c_obj = descriptor["container"]
                     c_name = getattr(c_obj, "id", getattr(c_obj, "name", "container"))
                     c_prev_state = container_states.get(c_name)
                     try:
@@ -1565,9 +1645,19 @@ class SecBench(DockerManager):
                         )
                         if permanent:
                             permanent_container_losses.append(description)
+                        metrics[descriptor["metric_key"]].append(
+                            self._individual_container_sample(descriptor)
+                        )
                         continue
 
                     container_states[c_name] = new_state
+                    metrics[descriptor["metric_key"]].append(
+                        self._individual_container_sample(
+                            descriptor,
+                            available=True,
+                            values=c_m,
+                        )
+                    )
                     container_data["available_containers"] += 1
                     for key, value in c_m.items():
                         container_data[key] += value
@@ -1610,97 +1700,8 @@ class SecBench(DockerManager):
 
                 # System-wide metrics (skipped when running Docker container execution)
                 if not self.is_docker_exec:
-                    sys_cpu_times_info = psutil.cpu_times(percpu=False)
-                    metrics["sys_cpu_times"].append({
-                        'user': getattr(sys_cpu_times_info, 'user', 0),
-                        'nice': getattr(sys_cpu_times_info, 'nice', 0),
-                        'system': getattr(sys_cpu_times_info, 'system', 0),
-                        'idle': getattr(sys_cpu_times_info, 'idle', 0),
-                        'iowait': getattr(sys_cpu_times_info, 'iowait', 0),
-                        'irq': getattr(sys_cpu_times_info, 'irq', 0),
-                        'softirq': getattr(sys_cpu_times_info, 'softirq', 0),
-                        'steal': getattr(sys_cpu_times_info, 'steal', 0),
-                        'guest': getattr(sys_cpu_times_info, 'guest', 0),
-                        'guest_nice': getattr(sys_cpu_times_info, 'guest_nice', 0),
-                    })
-
-                    metrics["sys_cpu_percent"].append(psutil.cpu_percent(interval=None, percpu=False))
-
-                    sys_cpu_times_percent_info = psutil.cpu_times_percent(interval=None, percpu=False)
-                    metrics["sys_cpu_times_percent"].append({
-                        'user': getattr(sys_cpu_times_percent_info, 'user', 0),
-                        'nice': getattr(sys_cpu_times_percent_info, 'nice', 0),
-                        'system': getattr(sys_cpu_times_percent_info, 'system', 0),
-                        'idle': getattr(sys_cpu_times_percent_info, 'idle', 0),
-                        'iowait': getattr(sys_cpu_times_percent_info, 'iowait', 0),
-                        'irq': getattr(sys_cpu_times_percent_info, 'irq', 0),
-                        'softirq': getattr(sys_cpu_times_percent_info, 'softirq', 0),
-                        'steal': getattr(sys_cpu_times_percent_info, 'steal', 0),
-                        'guest': getattr(sys_cpu_times_percent_info, 'guest', 0),
-                        'guest_nice': getattr(sys_cpu_times_percent_info, 'guest_nice', 0),
-                    })
-
-                    sys_cpu_stats_info = psutil.cpu_stats()
-                    metrics["sys_cpu_stats"].append({
-                        'ctx_switches': getattr(sys_cpu_stats_info, 'ctx_switches', 0),
-                        'interrupts': getattr(sys_cpu_stats_info, 'interrupts', 0),
-                        'soft_interrupts': getattr(sys_cpu_stats_info, 'soft_interrupts', 0),
-                        'syscalls': getattr(sys_cpu_stats_info, 'syscalls', 0),
-                    })
-
-                    sys_cpu_freq_info = psutil.cpu_freq(percpu=False)
-                    metrics["sys_cpu_freq"].append({
-                        'current': getattr(sys_cpu_freq_info, 'current', 0),
-                        'min': getattr(sys_cpu_freq_info, 'min', 0),
-                        'max': getattr(sys_cpu_freq_info, 'max', 0),
-                    } if sys_cpu_freq_info else {})
-
-                    sys_vmem_info = psutil.virtual_memory()
-                    metrics["sys_virtual_memory"].append({
-                        'total': getattr(sys_vmem_info, 'total', 0),
-                        'available': getattr(sys_vmem_info, 'available', 0),
-                        'percent': getattr(sys_vmem_info, 'percent', 0),
-                        'used': getattr(sys_vmem_info, 'used', 0),
-                        'free': getattr(sys_vmem_info, 'free', 0),
-                        'active': getattr(sys_vmem_info, 'active', 0),
-                        'inactive': getattr(sys_vmem_info, 'inactive', 0),
-                        'buffers': getattr(sys_vmem_info, 'buffers', 0),
-                        'cached': getattr(sys_vmem_info, 'cached', 0),
-                        'shared': getattr(sys_vmem_info, 'shared', 0),
-                        'slab': getattr(sys_vmem_info, 'slab', 0),
-                    })
-
-                    sys_swap_info = psutil.swap_memory()
-                    metrics["sys_swap_memory"].append({
-                        'total': getattr(sys_swap_info, 'total', 0),
-                        'used': getattr(sys_swap_info, 'used', 0),
-                        'free': getattr(sys_swap_info, 'free', 0),
-                        'percent': getattr(sys_swap_info, 'percent', 0),
-                        'sin': getattr(sys_swap_info, 'sin', 0),
-                        'sout': getattr(sys_swap_info, 'sout', 0),
-                    })
-
-                    sys_disk_io_info = psutil.disk_io_counters(perdisk=False)
-                    metrics["sys_disk_io_counters"].append({
-                        'read_count': getattr(sys_disk_io_info, 'read_count', 0),
-                        'write_count': getattr(sys_disk_io_info, 'write_count', 0),
-                        'read_bytes': getattr(sys_disk_io_info, 'read_bytes', 0),
-                        'write_bytes': getattr(sys_disk_io_info, 'write_bytes', 0),
-                        'read_time': getattr(sys_disk_io_info, 'read_time', 0),
-                        'write_time': getattr(sys_disk_io_info, 'write_time', 0),
-                    } if sys_disk_io_info else {})
-
-                    sys_net_io_info = psutil.net_io_counters(pernic=False)
-                    metrics["sys_net_io_counters"].append({
-                        'bytes_sent': getattr(sys_net_io_info, 'bytes_sent', 0),
-                        'bytes_recv': getattr(sys_net_io_info, 'bytes_recv', 0),
-                        'packets_sent': getattr(sys_net_io_info, 'packets_sent', 0),
-                        'packets_recv': getattr(sys_net_io_info, 'packets_recv', 0),
-                        'errin': getattr(sys_net_io_info, 'errin', 0),
-                        'errout': getattr(sys_net_io_info, 'errout', 0),
-                        'dropin': getattr(sys_net_io_info, 'dropin', 0),
-                        'dropout': getattr(sys_net_io_info, 'dropout', 0),
-                    } if sys_net_io_info else {})
+                    for key, value in sample_host_metrics().items():
+                        metrics[key].append(value)
 
                 # GPU metrics — aggregated across all devices into a single dict per sample
                 if self.gpu_available:
@@ -1817,6 +1818,7 @@ class SecBench(DockerManager):
                 metrics = self._init_metrics(
                     system_only=system_only,
                     include_container_metrics=include_container_metrics,
+                    individual_container_keys=individual_container_keys,
                 )
                 last_data_exportation = time.time()
 
@@ -2187,6 +2189,13 @@ class SecBench(DockerManager):
         container_samples = list(self.shared_process_dict.get("container_metrics", []))
         aggregate_samples = list(self.shared_process_dict.get("aggregated_metrics", []))
 
+        for key, samples in self.shared_process_dict.items():
+            if not re.fullmatch(r"container_.+_metrics", key):
+                continue
+            samples = list(samples)
+            if samples:
+                statistics["timeseries"][key] = samples
+
         if container_samples:
             statistics["timeseries"]["container_metrics"] = container_samples
             statistics["numericals"]["container_cpu_avg"] = float(np.mean([
@@ -2302,6 +2311,9 @@ class SecBench(DockerManager):
             results["container_metrics"] = list(results["container_metrics"])
         if "aggregated_metrics" in results:
             results["aggregated_metrics"] = list(results["aggregated_metrics"])
+        for key in list(results):
+            if re.fullmatch(r"container_.+_metrics", key):
+                results[key] = list(results[key])
 
         # System-wide metrics
         results["sys_cpu_times"] = list(results.get("sys_cpu_times", []))
@@ -2469,17 +2481,30 @@ class SecBench(DockerManager):
         for key in ("container_metrics", "aggregated_metrics"):
             if any(col.startswith(f"{key}_") for col in fieldnames):
                 local_metrics[key] = []
+        for col in fieldnames:
+            match = re.match(r"^(container_.+_metrics)_", col)
+            if match:
+                local_metrics.setdefault(match.group(1), [])
 
-        def parse_dict_columns(row, prefix):
+        def parse_dict_columns(row, prefix, include_blanks=False):
             parsed = {}
             for col, raw_value in row.items():
-                if not col.startswith(prefix) or not raw_value:
+                if not col.startswith(prefix):
                     continue
                 sub_key = col[len(prefix):]
-                try:
-                    parsed[sub_key] = int(raw_value) if '.' not in raw_value else float(raw_value)
-                except ValueError:
-                    parsed[sub_key] = raw_value
+                if raw_value in (None, ""):
+                    if include_blanks:
+                        parsed[sub_key] = None
+                    continue
+                if raw_value == "True":
+                    parsed[sub_key] = True
+                elif raw_value == "False":
+                    parsed[sub_key] = False
+                else:
+                    try:
+                        parsed[sub_key] = int(raw_value) if '.' not in raw_value else float(raw_value)
+                    except ValueError:
+                        parsed[sub_key] = raw_value
             return parsed
 
         for row in rows:
@@ -2511,11 +2536,21 @@ class SecBench(DockerManager):
             if ctx and 'ctx_switches' in local_metrics:
                 local_metrics['ctx_switches'].append(ctx)
 
-            for key in ("container_metrics", "aggregated_metrics"):
-                if key in local_metrics:
-                    data = parse_dict_columns(row, f"{key}_")
-                    if data:
-                        local_metrics[key].append(data)
+            target_metric_keys = [
+                key for key in local_metrics
+                if key in ("container_metrics", "aggregated_metrics")
+                or re.fullmatch(r"container_.+_metrics", key)
+            ]
+            for key in target_metric_keys:
+                data = parse_dict_columns(
+                    row,
+                    f"{key}_",
+                    include_blanks=bool(
+                        re.fullmatch(r"container_.+_metrics", key)
+                    ),
+                )
+                if data:
+                    local_metrics[key].append(data)
 
             # 7. Single values
             for col in ['num_threads', 'num_fds', 'nice', 'ionice', 'status', 'gids', 'uids', 'ppid', 'name', 'cpu_num', 'create_time', 'terminal', 'username']:
