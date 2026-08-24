@@ -352,6 +352,55 @@ class TestBenchmarkTargets:
 
         assert bm._wait_for_pid_exit([os.getpid()]) is False
 
+    def test_pid_target_monitoring_ctrl_c_flushes_cleanly(self, secbench_env, monkeypatch):
+        """Ctrl+C must stop PID and combined-target sessions just like container-only sessions."""
+        bm = SecBench(
+            interval=0.05,
+            save_to_file=False,
+            cwd=str(secbench_env["tmp_path"]),
+        )
+        monitors = []
+
+        class FakeMonitor:
+            def __init__(self, *args, **kwargs):
+                self.started = False
+                self.joined = False
+                monitors.append(self)
+
+            def start(self):
+                self.started = True
+
+            def join(self):
+                self.joined = True
+
+        def interrupting_wait(*_args, **_kwargs):
+            raise KeyboardInterrupt()
+
+        def local_shared_dict():
+            bm.shared_process_dict = bm._init_metrics()
+            bm.shared_process_dict.update({
+                "target_process_pid": -1,
+                "execution_start": -1,
+                "execution_end": -1,
+                "exit_status": None,
+                "std_out": None,
+                "err_out": None,
+                "terminated": False,
+                "skip_benchmarking": False,
+            })
+
+        secbench_module = importlib.import_module("secbench.secbench")
+        monkeypatch.setattr(secbench_module.multiprocessing, "Process", FakeMonitor)
+        monkeypatch.setattr(bm, "_init_shared_dict", local_shared_dict)
+        monkeypatch.setattr(bm, "_wait_for_pid_exit", interrupting_wait)
+
+        results = bm.benchmark_targets(pids=[os.getpid()])
+
+        assert results["exit_status"] == 0
+        assert results["terminated"] is False
+        assert monitors[0].started is True
+        assert monitors[0].joined is True
+
     def test_attach_to_cpu_intensive_pid(self, secbench_env, workloads_dir):
         tmp_path = secbench_env["tmp_path"]
         bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))

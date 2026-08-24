@@ -1058,17 +1058,10 @@ class SecBench(DockerManager):
 
         self.shared_process_dict["execution_start"] = execution_start
 
-        if valid_pids:
-            self._wait_for_pid_exit(valid_pids, timeout=duration)
-
-            self.shared_process_dict['execution_end'] = current_milli_time()
-            if self.shared_process_dict['exit_status'] is None:
-                self.shared_process_dict['exit_status'] = 0
-            self.shared_process_dict['terminated'] = False
-
-            hardware_usage_monitor.join()
-        else:
-            try:
+        try:
+            if valid_pids:
+                self._wait_for_pid_exit(valid_pids, timeout=duration)
+            else:
                 if duration is None:
                     while True:
                         if self.shared_process_dict['exit_status'] is not None:
@@ -1083,13 +1076,14 @@ class SecBench(DockerManager):
                         if remaining <= 0:
                             break
                         time.sleep(min(self.interval, remaining))
-            except KeyboardInterrupt:
-                print("\nMonitoring stopped by user.")
+        except KeyboardInterrupt:
+            print("\nMonitoring stopped by user.")
 
-            self.shared_process_dict["execution_end"] = current_milli_time()
-            if self.shared_process_dict["exit_status"] is None:
-                self.shared_process_dict["exit_status"] = 0
-            hardware_usage_monitor.join()
+        self.shared_process_dict["execution_end"] = current_milli_time()
+        if self.shared_process_dict["exit_status"] is None:
+            self.shared_process_dict["exit_status"] = 0
+        self.shared_process_dict["terminated"] = False
+        hardware_usage_monitor.join()
 
         return self.get_raw_results()
 
