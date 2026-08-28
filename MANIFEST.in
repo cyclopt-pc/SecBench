@@ -1,0 +1,7 @@
+include Licence.txt
+include NOTICE
+include CITATION.cff
+include README.md
+recursive-include secbench/utils/templates *.j2
+include monitoring_gui/config.json
+include monitoring_gui/.env.example

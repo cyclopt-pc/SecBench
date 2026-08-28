@@ -36,11 +36,12 @@ def main():
         streaming_mode=True,
     )
 
-    success, dockerfile, results_directory, logs, _ = benchmark.benchmark_command(
-        command=f"./{BINARY_NAME}",
-        analysis_id=analysis_id,
-        setup_script="setup.sh",
-    )
+    success, dockerfile, results_directory, logs, _ = \
+        benchmark.benchmark_command(
+            command=f"./{BINARY_NAME}",
+            analysis_id=analysis_id,
+            setup_script="setup.sh",
+        )
 
     print(f"Execution success: {success}")
     print(f"Analysis ID: {analysis_id}")

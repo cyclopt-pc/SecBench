@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+message: "If you use SecBench, please cite the software using this metadata."
+title: "SecBench: A secure benchmarker tool for comprehensive high-frequency system monitoring and safe script execution"
+version: "1.0.0"
+type: software
+authors:
+  - name: "Eleftherios"
+repository-code: "https://github.com/Eleftherk/SecBench"
+license: "GPL-3.0-only"
