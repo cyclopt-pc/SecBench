@@ -1550,8 +1550,11 @@ class SecBench(DockerManager):
 
                                     # Aggregate child CPU times
                                     child_cpu_time = call_attr_safe(target_child_process, 'cpu_times')
-                                    child_cpu_time = remove_dict_keys(child_cpu_time._asdict(), ['children_user', 'children_system'])
-                                    cpu_time_data = add_dict_values(cpu_time_data, child_cpu_time)
+
+                                    if child_cpu_time is not None:
+                                        child_cpu_time = remove_dict_keys(child_cpu_time._asdict(), ['children_user', 'children_system'])
+                                        cpu_time_data = add_dict_values(cpu_time_data, child_cpu_time)
+
 
                                     # Aggregate child Memory times
                                     child_mem_info = call_attr_safe(target_child_process, 'memory_full_info')
