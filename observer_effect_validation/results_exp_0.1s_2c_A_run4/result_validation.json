@@ -1,6 +1,6 @@
 {
-  "avg_cpu": 26.455310000000015,
-  "avg_ram_mb": 13.98272265625,
-  "raw_samples": 1136,
-  "steady_samples": 1000
+  "avg_cpu": 35.972220982142865,
+  "avg_ram_mb": 14.176029750279017,
+  "raw_samples": 1020,
+  "steady_samples": 896
 }

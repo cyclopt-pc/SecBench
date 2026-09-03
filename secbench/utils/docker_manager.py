@@ -696,7 +696,10 @@ class DockerManager:
                     cpu_delta = curr_cpu_ns - prev_cpu_ns
                     sys_delta = curr_sys_ns - prev_sys_ns
                     if sys_delta > 0:
-                        cpu_percent = (cpu_delta * TOTAL_SYSTEM_CPUS) / sys_delta * 100.0
+                        cpu_percent = max(
+                            0.0,
+                            (cpu_delta * TOTAL_SYSTEM_CPUS) / sys_delta * 100.0,
+                        )
                 prev_cpu_ns = curr_cpu_ns
                 prev_sys_ns = curr_sys_ns
                 first = False

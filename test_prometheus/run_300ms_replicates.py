@@ -35,7 +35,9 @@ def run_worker_gap_summary(result: dict) -> tuple[float, float]:
     return statistics.mean(medians), max(maxima)
 
 
-def build_summary(results: list[dict], duration: float, warmup: float) -> dict:
+def build_summary(
+    results: list[dict], duration: float, warmup: float, interval_ms: int
+) -> dict:
     cpu = [result["observer_overhead"]["avg_cpu"] for result in results]
     ram = [result["observer_overhead"]["avg_ram_mb"] for result in results]
     success = [result["targets"]["cadvisor"]["success_ratio"] for result in results]
@@ -47,7 +49,10 @@ def build_summary(results: list[dict], duration: float, warmup: float) -> dict:
         return statistics.stdev(values) if len(values) > 1 else 0.0
 
     return {
-        "configuration": "Prometheus + cAdvisor + node-exporter at 300 ms",
+        "configuration": (
+            "Prometheus + cAdvisor + node-exporter at "
+            f"{interval_ms} ms"
+        ),
         "replicates": len(results),
         "duration_seconds_per_replicate": duration,
         "warmup_seconds": warmup,
@@ -71,13 +76,13 @@ def build_summary(results: list[dict], duration: float, warmup: float) -> dict:
     }
 
 
-def write_summary(output_dir: Path, summary: dict) -> None:
+def write_summary(output_dir: Path, summary: dict, interval_ms: int) -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
     (output_dir / "summary.json").write_text(
         json.dumps(summary, indent=2, sort_keys=True), encoding="utf-8"
     )
     lines = [
-        "# Replicated Prometheus 300 ms experiment",
+        f"# Replicated Prometheus {interval_ms} ms experiment",
         "",
         f"- Replicates: {summary['replicates']}",
         (
@@ -113,6 +118,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--runs", type=int, default=6)
     parser.add_argument("--duration", type=float, default=120.0)
     parser.add_argument("--warmup", type=float, default=15.0)
+    parser.add_argument("--interval-ms", type=int, default=INTERVAL_MS)
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
     return parser.parse_args()
 
@@ -121,6 +127,8 @@ def main() -> None:
     args = parse_args()
     if args.runs < 1:
         raise ValueError("runs must be positive")
+    if args.interval_ms <= 0:
+        raise ValueError("interval-ms must be positive")
     if args.duration <= args.warmup:
         raise ValueError("duration must exceed warm-up")
 
@@ -132,11 +140,13 @@ def main() -> None:
         run_root = output_dir / f"run_{run_number}"
         sweep.SWEEP_DIR = run_root
         print(f"[replicate {run_number}/{args.runs}] starting")
-        result = sweep.run_interval(INTERVAL_MS, args.duration, args.warmup)
+        result = sweep.run_interval(args.interval_ms, args.duration, args.warmup)
         sweep.add_result_interpretation(result)
         results.append(result)
-        summary = build_summary(results, args.duration, args.warmup)
-        write_summary(output_dir, summary)
+        summary = build_summary(
+            results, args.duration, args.warmup, args.interval_ms
+        )
+        write_summary(output_dir, summary, args.interval_ms)
         overhead = result["observer_overhead"]
         print(
             f"[replicate {run_number}/{args.runs}] "
@@ -145,9 +155,11 @@ def main() -> None:
             f"complete={result['all_scrapes_complete']}"
         )
 
-    summary = build_summary(results, args.duration, args.warmup)
+    summary = build_summary(results, args.duration, args.warmup, args.interval_ms)
     if not summary["all_runs_scrape_complete"]:
-        raise RuntimeError("at least one 300 ms replicate had an incomplete scrape")
+        raise RuntimeError(
+            f"at least one {args.interval_ms} ms replicate had an incomplete scrape"
+        )
     print(
         f"CPU={summary['cpu_percent_mean']:.2f}% ± "
         f"{summary['cpu_percent_sample_stddev']:.2f}%; "

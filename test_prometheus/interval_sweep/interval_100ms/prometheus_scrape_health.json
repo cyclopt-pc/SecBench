@@ -5,23 +5,23 @@
         {
           "metric": {
             "__name__": "up",
-            "instance": "prometheus_01s_node_exporter:9100",
-            "job": "node-exporter"
+            "instance": "prometheus_01s_cadvisor:8080",
+            "job": "cadvisor"
           },
           "value": [
-            1786359694.205,
-            "1"
+            1788270132.136,
+            "0"
           ]
         },
         {
           "metric": {
             "__name__": "up",
-            "instance": "prometheus_01s_cadvisor:8080",
-            "job": "cadvisor"
+            "instance": "prometheus_01s_node_exporter:9100",
+            "job": "node-exporter"
           },
           "value": [
-            1786359694.205,
-            "0"
+            1788270132.136,
+            "1"
           ]
         }
       ],
@@ -34,22 +34,22 @@
       "result": [
         {
           "metric": {
-            "instance": "prometheus_01s_node_exporter:9100",
-            "job": "node-exporter"
-          },
-          "value": [
-            1786359694.217,
-            "0.068271419"
-          ]
-        },
-        {
-          "metric": {
             "instance": "prometheus_01s_cadvisor:8080",
             "job": "cadvisor"
           },
           "value": [
-            1786359694.217,
-            "0.113669445"
+            1788270132.146,
+            "0.12010163"
+          ]
+        },
+        {
+          "metric": {
+            "instance": "prometheus_01s_node_exporter:9100",
+            "job": "node-exporter"
+          },
+          "value": [
+            1788270132.146,
+            "0.098579636"
           ]
         }
       ],
@@ -62,22 +62,22 @@
       "result": [
         {
           "metric": {
-            "instance": "prometheus_01s_node_exporter:9100",
-            "job": "node-exporter"
-          },
-          "value": [
-            1786359694.21,
-            "300"
-          ]
-        },
-        {
-          "metric": {
             "instance": "prometheus_01s_cadvisor:8080",
             "job": "cadvisor"
           },
           "value": [
-            1786359694.21,
-            "296"
+            1788270132.139,
+            "288"
+          ]
+        },
+        {
+          "metric": {
+            "instance": "prometheus_01s_node_exporter:9100",
+            "job": "node-exporter"
+          },
+          "value": [
+            1788270132.139,
+            "300"
           ]
         }
       ],
@@ -90,22 +90,22 @@
       "result": [
         {
           "metric": {
-            "instance": "prometheus_01s_node_exporter:9100",
-            "job": "node-exporter"
-          },
-          "value": [
-            1786359694.214,
-            "300"
-          ]
-        },
-        {
-          "metric": {
             "instance": "prometheus_01s_cadvisor:8080",
             "job": "cadvisor"
           },
           "value": [
-            1786359694.214,
-            "3"
+            1788270132.142,
+            "93"
+          ]
+        },
+        {
+          "metric": {
+            "instance": "prometheus_01s_node_exporter:9100",
+            "job": "node-exporter"
+          },
+          "value": [
+            1788270132.142,
+            "299"
           ]
         }
       ],

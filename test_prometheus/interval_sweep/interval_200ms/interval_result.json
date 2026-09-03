@@ -4,24 +4,24 @@
   "exact_configured_cadence_achieved": false,
   "failure_reasons": [
     "cadvisor: 1 failed scrapes",
-    "worker_cpu/prometheus_01s_worker_1: maximum source gap 0.5559999942779541 exceeds 0.300000 s",
-    "worker_cpu/prometheus_01s_worker_2: maximum source gap 0.5989999771118164 exceeds 0.300000 s",
-    "worker_cpu/prometheus_01s_worker_3: maximum source gap 0.40000009536743164 exceeds 0.300000 s",
-    "worker_cpu/prometheus_01s_worker_4: maximum source gap 0.6000001430511475 exceeds 0.300000 s",
-    "worker_memory/prometheus_01s_worker_1: maximum source gap 0.5559999942779541 exceeds 0.300000 s",
-    "worker_memory/prometheus_01s_worker_2: maximum source gap 0.5989999771118164 exceeds 0.300000 s",
-    "worker_memory/prometheus_01s_worker_3: maximum source gap 0.40000009536743164 exceeds 0.300000 s",
-    "worker_memory/prometheus_01s_worker_4: maximum source gap 0.6000001430511475 exceeds 0.300000 s"
+    "worker_cpu/prometheus_01s_worker_1: maximum source gap 0.5959999561309814 exceeds 0.300000 s",
+    "worker_cpu/prometheus_01s_worker_2: maximum source gap 0.4089999198913574 exceeds 0.300000 s",
+    "worker_cpu/prometheus_01s_worker_3: maximum source gap 0.5930001735687256 exceeds 0.300000 s",
+    "worker_cpu/prometheus_01s_worker_4: maximum source gap 0.5169999599456787 exceeds 0.300000 s",
+    "worker_memory/prometheus_01s_worker_1: maximum source gap 0.5959999561309814 exceeds 0.300000 s",
+    "worker_memory/prometheus_01s_worker_2: maximum source gap 0.4089999198913574 exceeds 0.300000 s",
+    "worker_memory/prometheus_01s_worker_3: maximum source gap 0.5930001735687256 exceeds 0.300000 s",
+    "worker_memory/prometheus_01s_worker_4: maximum source gap 0.5169999599456787 exceeds 0.300000 s"
   ],
   "host_series": {
     "node_cpu": {
-      "fresh_samples": 606,
+      "fresh_samples": 604,
       "source_gap_seconds": {
-        "count": 605,
-        "max": 0.20300006866455078,
-        "mean": 0.2,
+        "count": 603,
+        "max": 0.20000004768371582,
+        "mean": 0.2000000002372324,
         "median": 0.20000004768371582,
-        "min": 0.19699978828430176,
+        "min": 0.19999980926513672,
         "p95": 0.20000004768371582,
         "p99": 0.20000004768371582
       }
@@ -29,10 +29,10 @@
   },
   "interval_milliseconds": 200,
   "observer_overhead": {
-    "avg_cpu": 159.31438095238093,
-    "avg_ram_mb": 395.76380208333336,
-    "raw_samples": 120,
-    "steady_samples": 105
+    "avg_cpu": 155.53615384615384,
+    "avg_ram_mb": 375.5160381610577,
+    "raw_samples": 119,
+    "steady_samples": 104
   },
   "query_evaluation_step_milliseconds": 50,
   "scrape_completion_failure_reasons": [
@@ -41,244 +41,244 @@
   ],
   "targets": {
     "cadvisor": {
-      "attempted_scrapes": 604,
+      "attempted_scrapes": 603,
       "failed_scrapes": 1,
-      "fresh_samples": 604,
+      "fresh_samples": 603,
       "samples_returned_per_scrape": {
-        "count": 604,
-        "max": 5418.0,
-        "mean": 5409.029801324504,
-        "median": 5418.0,
+        "count": 603,
+        "max": 5225.0,
+        "mean": 5139.466003316749,
+        "median": 5132.0,
         "min": 0.0,
-        "p95": 5418.0,
-        "p99": 5418.0
+        "p95": 5225.0,
+        "p99": 5225.0
       },
       "scrape_duration_seconds": {
-        "count": 604,
-        "max": 0.201255419,
-        "mean": 0.14025769395695364,
-        "median": 0.13980486050000002,
-        "min": 0.110861328,
-        "p95": 0.16252284185,
-        "p99": 0.17345405127000005
+        "count": 603,
+        "max": 0.205596807,
+        "mean": 0.13597253029021558,
+        "median": 0.135957932,
+        "min": 0.104139174,
+        "p95": 0.1572724059,
+        "p99": 0.16895118932
       },
       "source_gap_seconds": {
-        "count": 603,
-        "max": 0.20299983024597168,
-        "mean": 0.2000000002372324,
+        "count": 602,
+        "max": 0.2070000171661377,
+        "mean": 0.20000000015841765,
         "median": 0.20000004768371582,
-        "min": 0.19700002670288086,
+        "min": 0.19300007820129395,
         "p95": 0.20000004768371582,
         "p99": 0.20000004768371582
       },
-      "success_ratio": 0.9983443708609272,
-      "successful_scrapes": 603
+      "success_ratio": 0.9983416252072969,
+      "successful_scrapes": 602
     },
     "node-exporter": {
-      "attempted_scrapes": 605,
+      "attempted_scrapes": 603,
       "failed_scrapes": 0,
-      "fresh_samples": 605,
+      "fresh_samples": 603,
       "samples_returned_per_scrape": {
-        "count": 605,
-        "max": 1179.0,
-        "mean": 1179.0,
-        "median": 1179.0,
-        "min": 1179.0,
-        "p95": 1179.0,
-        "p99": 1179.0
+        "count": 603,
+        "max": 1217.0,
+        "mean": 1217.0,
+        "median": 1217.0,
+        "min": 1217.0,
+        "p95": 1217.0,
+        "p99": 1217.0
       },
       "scrape_duration_seconds": {
-        "count": 605,
-        "max": 0.122957951,
-        "mean": 0.06023998994214876,
-        "median": 0.058854957,
-        "min": 0.037334934,
-        "p95": 0.0808405392,
-        "p99": 0.08719641864000004
+        "count": 603,
+        "max": 0.13261554,
+        "mean": 0.06459381812106137,
+        "median": 0.064416822,
+        "min": 0.037515982,
+        "p95": 0.08740273579999999,
+        "p99": 0.09691818346
       },
       "source_gap_seconds": {
-        "count": 604,
-        "max": 0.20300006866455078,
-        "mean": 0.20000000031578619,
+        "count": 602,
+        "max": 0.20000004768371582,
+        "mean": 0.20000000015841765,
         "median": 0.20000004768371582,
-        "min": 0.19699978828430176,
+        "min": 0.19999980926513672,
         "p95": 0.20000004768371582,
         "p99": 0.20000004768371582
       },
       "success_ratio": 1.0,
-      "successful_scrapes": 605
+      "successful_scrapes": 603
     }
   },
   "workload_series": {
     "worker_cpu": {
       "prometheus_01s_worker_1": {
-        "fresh_samples": 396,
+        "fresh_samples": 398,
         "source_gap_seconds": {
-          "count": 395,
-          "max": 0.5559999942779541,
-          "mean": 0.30545063320594495,
-          "median": 0.30900001525878906,
-          "min": 0.20399999618530273,
-          "p95": 0.3932999372482299,
-          "p99": 0.40218017578125
+          "count": 397,
+          "max": 0.5959999561309814,
+          "mean": 0.3033249366193334,
+          "median": 0.30700016021728516,
+          "min": 0.20199990272521973,
+          "p95": 0.3859999656677246,
+          "p99": 0.39899993896484376
         },
         "values": {
-          "count": 396,
-          "max": 12.821096,
-          "mean": 7.1293904545454545,
-          "median": 7.185983,
-          "min": 1.480103,
-          "p95": 12.180927,
-          "p99": 12.690509050000001
+          "count": 398,
+          "max": 12.963696,
+          "mean": 7.225371507537688,
+          "median": 7.226096,
+          "min": 1.461544,
+          "p95": 12.38337245,
+          "p99": 12.86069978
         }
       },
       "prometheus_01s_worker_2": {
-        "fresh_samples": 395,
+        "fresh_samples": 403,
         "source_gap_seconds": {
-          "count": 394,
-          "max": 0.5989999771118164,
-          "mean": 0.30537055833690663,
-          "median": 0.3055000305175781,
+          "count": 402,
+          "max": 0.4089999198913574,
+          "mean": 0.29891791035286824,
+          "median": 0.29449987411499023,
           "min": 0.20099997520446777,
-          "p95": 0.3940000534057617,
-          "p99": 0.4000700902938843
+          "p95": 0.390949809551239,
+          "p99": 0.3989901661872864
         },
         "values": {
-          "count": 395,
-          "max": 12.659858,
-          "mean": 7.137933994936708,
-          "median": 7.157086,
-          "min": 1.477608,
-          "p95": 12.134315699999998,
-          "p99": 12.56596746
+          "count": 403,
+          "max": 12.899013,
+          "mean": 7.156984066997518,
+          "median": 7.122282,
+          "min": 1.441886,
+          "p95": 12.2840157,
+          "p99": 12.78442126
         }
       },
       "prometheus_01s_worker_3": {
-        "fresh_samples": 402,
+        "fresh_samples": 403,
         "source_gap_seconds": {
-          "count": 401,
-          "max": 0.40000009536743164,
-          "mean": 0.30027182084366566,
-          "median": 0.3020000457763672,
-          "min": 0.20099997520446777,
-          "p95": 0.39100003242492676,
-          "p99": 0.39800000190734863
-        },
-        "values": {
           "count": 402,
-          "max": 12.594028,
-          "mean": 7.152471258706468,
-          "median": 7.16517,
-          "min": 1.472803,
-          "p95": 12.0706649,
-          "p99": 12.50880406
-        }
-      },
-      "prometheus_01s_worker_4": {
-        "fresh_samples": 404,
-        "source_gap_seconds": {
-          "count": 403,
-          "max": 0.6000001430511475,
-          "mean": 0.2985384618082354,
-          "median": 0.2969999313354492,
+          "max": 0.5930001735687256,
+          "mean": 0.2993855725473432,
+          "median": 0.2940000295639038,
           "min": 0.20199990272521973,
-          "p95": 0.39090003967285153,
+          "p95": 0.3919999599456787,
           "p99": 0.39999985694885254
         },
         "values": {
-          "count": 404,
-          "max": 12.827761,
-          "mean": 7.176629193069307,
-          "median": 7.218029,
-          "min": 1.503619,
-          "p95": 12.2569558,
-          "p99": 12.714499539999998
+          "count": 403,
+          "max": 13.020254,
+          "mean": 7.260344342431762,
+          "median": 7.246686,
+          "min": 1.501946,
+          "p95": 12.3881566,
+          "p99": 12.886726800000002
+        }
+      },
+      "prometheus_01s_worker_4": {
+        "fresh_samples": 400,
+        "source_gap_seconds": {
+          "count": 399,
+          "max": 0.5169999599456787,
+          "mean": 0.301483708814272,
+          "median": 0.3020000457763672,
+          "min": 0.20099997520446777,
+          "p95": 0.3890999317169189,
+          "p99": 0.3999998617172241
+        },
+        "values": {
+          "count": 400,
+          "max": 12.953873,
+          "mean": 7.161358785,
+          "median": 7.121412,
+          "min": 1.433706,
+          "p95": 12.335168099999999,
+          "p99": 12.82698234
         }
       }
     },
     "worker_memory": {
       "prometheus_01s_worker_1": {
-        "fresh_samples": 397,
+        "fresh_samples": 398,
         "source_gap_seconds": {
-          "count": 396,
-          "max": 0.5559999942779541,
-          "mean": 0.30533080811452384,
-          "median": 0.30900001525878906,
-          "min": 0.20399999618530273,
-          "p95": 0.3932499289512634,
-          "p99": 0.40215017795562746
+          "count": 397,
+          "max": 0.5959999561309814,
+          "mean": 0.3033249366193334,
+          "median": 0.30700016021728516,
+          "min": 0.20199990272521973,
+          "p95": 0.3859999656677246,
+          "p99": 0.39899993896484376
         },
         "values": {
-          "count": 397,
-          "max": 11771904.0,
-          "mean": 7161881.793450882,
-          "median": 6746112.0,
-          "min": 5312512.0,
-          "p95": 10844569.6,
-          "p99": 11369840.640000002
+          "count": 398,
+          "max": 11939840.0,
+          "mean": 7335853.668341708,
+          "median": 6918144.0,
+          "min": 5541888.0,
+          "p95": 11044044.8,
+          "p99": 11414732.799999993
         }
       },
       "prometheus_01s_worker_2": {
-        "fresh_samples": 395,
+        "fresh_samples": 403,
         "source_gap_seconds": {
-          "count": 394,
-          "max": 0.5989999771118164,
-          "mean": 0.30537055833690663,
-          "median": 0.3055000305175781,
+          "count": 402,
+          "max": 0.4089999198913574,
+          "mean": 0.29891791035286824,
+          "median": 0.29449987411499023,
           "min": 0.20099997520446777,
-          "p95": 0.3940000534057617,
-          "p99": 0.4000700902938843
+          "p95": 0.390949809551239,
+          "p99": 0.3989901661872864
         },
         "values": {
-          "count": 395,
-          "max": 11816960.0,
-          "mean": 7297423.230379747,
-          "median": 6807552.0,
-          "min": 5472256.0,
-          "p95": 11039129.599999998,
-          "p99": 11501895.68
+          "count": 403,
+          "max": 11988992.0,
+          "mean": 7494836.406947891,
+          "median": 6938624.0,
+          "min": 5525504.0,
+          "p95": 11096883.2,
+          "p99": 11838750.720000003
         }
       },
       "prometheus_01s_worker_3": {
-        "fresh_samples": 402,
+        "fresh_samples": 403,
         "source_gap_seconds": {
-          "count": 401,
-          "max": 0.40000009536743164,
-          "mean": 0.30027182084366566,
-          "median": 0.3020000457763672,
-          "min": 0.20099997520446777,
-          "p95": 0.39100003242492676,
-          "p99": 0.39800000190734863
-        },
-        "values": {
           "count": 402,
-          "max": 11784192.0,
-          "mean": 7393779.263681592,
-          "median": 6838272.0,
-          "min": 5533696.0,
-          "p95": 10996940.8,
-          "p99": 11567022.08
-        }
-      },
-      "prometheus_01s_worker_4": {
-        "fresh_samples": 405,
-        "source_gap_seconds": {
-          "count": 404,
-          "max": 0.6000001430511475,
-          "mean": 0.2987599012875321,
-          "median": 0.29700005054473877,
+          "max": 0.5930001735687256,
+          "mean": 0.2993855725473432,
+          "median": 0.2940000295639038,
           "min": 0.20199990272521973,
-          "p95": 0.39085004329681394,
+          "p95": 0.3919999599456787,
           "p99": 0.39999985694885254
         },
         "values": {
-          "count": 405,
-          "max": 11849728.0,
-          "mean": 7398013.155555556,
+          "count": 403,
+          "max": 11845632.0,
+          "mean": 7366305.349875931,
+          "median": 6868992.0,
+          "min": 5500928.0,
+          "p95": 11056332.799999999,
+          "p99": 11709972.48
+        }
+      },
+      "prometheus_01s_worker_4": {
+        "fresh_samples": 400,
+        "source_gap_seconds": {
+          "count": 399,
+          "max": 0.5169999599456787,
+          "mean": 0.301483708814272,
+          "median": 0.3020000457763672,
+          "min": 0.20099997520446777,
+          "p95": 0.3890999317169189,
+          "p99": 0.3999998617172241
+        },
+        "values": {
+          "count": 400,
+          "max": 11694080.0,
+          "mean": 7336488.96,
           "median": 6844416.0,
-          "min": 5394432.0,
-          "p95": 11008409.6,
-          "p99": 11552849.919999998
+          "min": 5435392.0,
+          "p95": 10854604.8,
+          "p99": 11379671.04
         }
       }
     }
