@@ -138,7 +138,7 @@ C4 & Code versioning system used & git \\
 \hline
 C5 & Software code languages, tools, and services used & Python, Docker, gVisor, AMQP (CloudAMQP), PyNVML (NVML) \\
 \hline
-C6 & Compilation requirements, operating environments \& dependencies & Required: Linux OS, Python 3.9+, core Python dependencies. Optional: Docker Engine with readable cgroup\,v2 (container/hybrid modes), gVisor (\texttt{runsc}), NVIDIA/NVML, AMQP broker, Dash/Plotly, Node.js, and R. \\
+C6 & Compilation requirements, operating environments \& dependencies & Required: Linux OS, Python 3.9+, core Python dependencies. Optional: Docker Engine with readable cgroup\,v2 (container-target or isolated-execution modes), gVisor (\texttt{runsc}), NVIDIA/NVML, AMQP broker, Dash/Plotly, Node.js, and R. \\
 \hline
 C7 & If available Link to developer documentation/manual & \url{https://github.com/Eleftherk/SecBench/blob/main/README.md} \\
 \hline
@@ -158,9 +158,9 @@ C8 & Support email for questions & eleftherk@ece.auth.gr\\
 
 Software quality, and particularly performance efficiency, is an important concern for modern organisations and is often closely connected to system security. This has increased the need to evaluate software under realistic conditions, making performance testing and continuous resource monitoring common practices in both research and production. The tools used for these purposes can be broadly divided into two complementary categories: active workload-execution tools and passive performance-monitoring platforms. These categories have different objectives, but some experiments require capabilities from both.
 
-Active workload-execution tools are designed to run commands or programs under repeatable conditions and retain information about each execution, such as elapsed time and summary statistics. Many tools in this category focus on comparing execution times rather than recording continuous, multi-level CPU, memory, I/O, and process telemetry throughout the run. Features such as recursive process-tree monitoring, dependency preparation, container resource limits, timeout enforcement, process-tree termination, and isolated execution are also not commonly integrated into one workflow. Isolation becomes particularly important when the contents or behaviour of an evaluated program are not fully known. Standard Docker containers provide process isolation and resource control, while hardened runtimes such as gVisor introduce an additional user-space-kernel boundary for workloads requiring stronger isolation \cite{merkel2014docker,gvisor2020google}. Sandboxing reduces risk, although it cannot make arbitrary code completely safe.
+Active workload-execution tools are designed to run commands or programs under repeatable conditions and retain information about each execution, such as elapsed time and summary statistics. Many tools in this category focus on comparing execution times rather than recording continuous, multi-level CPU, memory, I/O, and process telemetry throughout the run. Features such as recursive process-tree monitoring, dependency preparation, container resource limits, timeout enforcement, process-tree termination, and isolated execution are also not commonly integrated into one workflow. Isolation becomes particularly important when the contents or behaviour of an evaluated program are not fully known. Standard Docker containers provide process isolation and resource control, while hardened runtimes such as gVisor introduce an additional user-space-kernel boundary for workloads requiring stronger isolation \cite{merkel2014docker,gvisor2020google,wang2022runtimes}. Sandboxing reduces risk, although it cannot make arbitrary code completely safe.
 
-Passive monitoring platforms address a different need. They are primarily designed to observe running applications and infrastructure over long periods, allowing operators to inspect the current and historical resource usage of hosts, services, and containers. Within this domain, relevant challenges include the depth of observation, temporal resolution, monitoring overhead, deployment complexity, and the mechanism used to collect and transport measurements. Some platforms provide broad infrastructure visibility but require multiple components or additional exporters to observe different accounting levels.
+Passive monitoring platforms address a different need. They are primarily designed to observe running applications and infrastructure over long periods, allowing operators to inspect the current and historical resource usage of hosts, services, and containers. Within this domain, relevant challenges include the depth of observation, temporal resolution, monitoring overhead, deployment complexity, and the mechanism used to collect and transport measurements. Observation depth is particularly important, as prior work demonstrates the value of combining infrastructure- and application-level measurements for runtime adaptation \cite{taherizadeh2019dynamic}.
 
 Infrastructure-monitoring platforms commonly combine collectors, exporters, storage, and visualisation components to provide broad host and container observability \cite{prometheus2020monitoring,nodeexporter2023prometheus,cadvisor2023google}. This modular design is valuable for long-running systems, but it requires configuration and coordination of multiple services, targets, network connections, and data sources. Because collectors and exporters may refresh independently, a requested scrape or query interval does not necessarily guarantee fresh measurements from every monitored layer \cite{prometheus_configuration,cadvisor_runtime_options}.
 
@@ -168,7 +168,7 @@ Infrastructure-monitoring platforms commonly combine collectors, exporters, stor
 
 Fine temporal resolution is useful when resource behaviour changes faster than a conventional multi-second monitoring interval. Coarse sampling may miss short-lived workloads, execution phases, resource bursts, and transient anomalies occurring between consecutive observations. Fine-grained runtime telemetry may also support downstream security and anomaly-detection methods. Previous research has shown that short behavioural traces from the first seconds of execution can support early malware classification \cite{rhode2018earlymalware}. Time-series monitoring is also used for anomaly detection in industrial control systems, where faster local detection can improve the response to abnormal behaviour \cite{ics_federated_2022}. A monitoring framework does not necessarily perform classification or mitigation itself, but it can provide the telemetry required by such downstream methods.
 
-Increasing the sampling frequency, however, also increases the amount of monitoring work performed over time. Reading counters, traversing process trees, calculating values, and storing or transmitting samples consume CPU, memory, I/O, and scheduling time. This activity can change the timing or resource consumption of the workload being measured, producing what is known as the observer effect. Shorter intervals can provide greater temporal detail but may increase measurement overhead, while longer intervals reduce collection frequency but can hide brief events. Sampling frequency, information quality, and measurement impact must therefore be considered together \cite{mertz2023adaptive,blake2002profiling}. This relationship is not necessarily linear because it also depends on the collected metrics, number of targets, process-tree size, collection mechanism, and host system. Consequently, both the requested and achieved sampling intervals should be reported, together with the overhead introduced by the monitoring system.
+Increasing the sampling frequency, however, also increases the amount of monitoring work performed over time. Reading counters, traversing process trees, calculating values, and storing or transmitting samples consume CPU, memory, I/O, and scheduling time. This activity can change the timing or resource consumption of the workload being measured, producing what is known as the observer effect. Shorter intervals can provide greater temporal detail but may increase measurement overhead, while longer intervals reduce collection frequency but can hide brief events. Sampling frequency, information quality, and measurement impact must therefore be considered together \cite{mertz2023adaptive,dinga2023monitoring,popiolek2021low}. This relationship is not necessarily linear because it also depends on the collected metrics, number of targets, process-tree size, collection mechanism, and host system. Consequently, both the requested and achieved sampling intervals should be reported, together with the overhead introduced by the monitoring system.
 
 When practitioners need detailed telemetry for a workload whose execution must also be controlled, these limitations meet at the boundary between the two tool categories. They may need to combine an execution driver, one or more monitoring agents or exporters, a persistence layer, and a visualisation system, and then associate measurements from independently configured components with the correct workload execution.
 
@@ -274,7 +274,7 @@ Hyperfine \cite{hyperfine2018peter} & CLI benchmark driver & None (local) & Post
     
 \end{itemize}
 
-Across all modes, \textit{SecBench} stores host-system, process-tree, container-cgroup, and compatible aggregate values as separate timestamped accounting domains. Tables~\ref{tab:system_metrics}--\ref{tab:aggregate_metrics} identify each metric's source and the modes that produce it: \textbf{Cmd} (host command), \textbf{Host} (host-side script), \textbf{PID} (existing process targets), \textbf{Hyb} (hybrid process-and-container targets), \textbf{Sys} (system-only), and \textbf{D/G} (Docker or gVisor execution).
+Across all modes, \textit{SecBench} stores host-system, process-tree, container-cgroup, and compatible aggregate values as separate timestamped accounting domains. Tables~\ref{tab:system_metrics}--\ref{tab:aggregate_metrics} identify each metric's source and the modes that produce it: \textbf{Cmd} (host command), \textbf{Host} (host-side script), \textbf{Tgt} (existing PID targets, container targets, or both), \textbf{Sys} (system-only), and \textbf{D/G} (script or command executed in Docker or gVisor).
 
 
 % To support these four modes, \textit{SecBench} relies on several core architectural capabilities designed to maximize data resolution while measuring and limiting the observer effect. The framework supports high-frequency, sub-second sampling (0.1\,s in the reported experiments). At every sample tick, it can extract resource dimensions from four distinct accounting domains: host-system, process-tree, container-cgroup, and compatible process-plus-container aggregates. These domains are kept separate in the result schema. Process-only values such as RSS, USS, PSS, VMS, file descriptors, and context switches are never presented as native container-cgroup values. Every time series includes a sample timestamp, and dictionary fields are flattened into underscore-separated CSV and GUI column names. Tables~\ref{tab:system_metrics}, \ref{tab:process_metrics}, \ref{tab:container_metrics}, and \ref{tab:aggregate_metrics} list the collected fields and the execution modes in which they are produced. The mode abbreviations are: \textbf{Cmd} (host command), \textbf{Host} (host-side script), \textbf{Tgt} (existing PID targets, container targets, or both), \textbf{Sys} (system-only), and \textbf{D/G} (script or command executed in Docker or gVisor).\\
@@ -289,16 +289,16 @@ Across all modes, \textit{SecBench} stores host-system, process-tree, container-
 \toprule
 \textbf{Metric group} & \textbf{Flattened result field(s)} & \textbf{Source} & \textbf{Modes} \\
 \midrule
-Host CPU time & \texttt{sys\_cpu\_times\_\{user,nice,system,idle,iowait,irq,softirq,steal,guest,guest\_nice\}} & \texttt{psutil.cpu\_times()} & Cmd, Host, PID, Hyb, Sys \\
-Host CPU usage & \texttt{sys\_cpu\_percent} & \texttt{psutil.cpu\_percent()} & Cmd, Host, PID, Hyb, Sys \\
-CPU-state percentages & \texttt{sys\_cpu\_times\_percent\_*} & \texttt{psutil.cpu\_times\_percent()} & Cmd, Host, PID, Hyb, Sys \\
-CPU statistics & \texttt{sys\_cpu\_stats\_\{ctx\_switches,interrupts,soft\_interrupts,syscalls\}} & \texttt{psutil.cpu\_stats()} & Cmd, Host, PID, Hyb, Sys \\
-CPU frequency & \texttt{sys\_cpu\_freq\_\{current,min,max\}} & \texttt{psutil.cpu\_freq()} & Cmd, Host, PID, Hyb, Sys \\
-Host physical memory & \texttt{sys\_virtual\_memory\_\{total,available,percent,used,free,active,inactive,buffers,cached,shared,slab\}} & \texttt{psutil.virtual\_memory()} & Cmd, Host, PID, Hyb, Sys \\
-Host swap & \texttt{sys\_swap\_memory\_\{total,used,free,percent,sin,sout\}} & \texttt{psutil.swap\_memory()} & Cmd, Host, PID, Hyb, Sys \\
-Global disk I/O & \texttt{sys\_disk\_io\_counters\_\{read/write\_count,read/write\_bytes,read/write\_time\}} & \texttt{psutil.disk\_io\_counters()} & Cmd, Host, PID, Hyb, Sys \\
-Global network I/O & \texttt{sys\_net\_io\_counters\_\{bytes/packets\_sent/recv,errin,errout,dropin,dropout\}} & \texttt{psutil.net\_io\_counters()} & Cmd, Host, PID, Hyb, Sys \\
-System GPU telemetry & \texttt{sys\_gpu\_\{gpu/mem\_util\_percent,mem\_used,mem\_free,mem\_total,power\_w,clock\_mhz\}} & NVIDIA NVML & Cmd, Host, PID, Hyb, Sys; GPU only \\
+Host CPU time & \texttt{sys\_cpu\_times\_\{user,nice,system,idle,iowait,irq,softirq,steal,guest,guest\_nice\}} & \texttt{psutil.cpu\_times()} & Cmd, Host, Tgt, Sys, D/G \\
+Host CPU usage & \texttt{sys\_cpu\_percent} & \texttt{psutil.cpu\_percent()} & Cmd, Host, Tgt, Sys, D/G \\
+CPU-state percentages & \texttt{sys\_cpu\_times\_percent\_*} & \texttt{psutil.cpu\_times\_percent()} & Cmd, Host, Tgt, Sys, D/G \\
+CPU statistics & \texttt{sys\_cpu\_stats\_\{ctx\_switches,interrupts,soft\_interrupts,syscalls\}} & \texttt{psutil.cpu\_stats()} & Cmd, Host, Tgt, Sys, D/G \\
+CPU frequency & \texttt{sys\_cpu\_freq\_\{current,min,max\}} & \texttt{psutil.cpu\_freq()} & Cmd, Host, Tgt, Sys, D/G \\
+Host physical memory & \texttt{sys\_virtual\_memory\_\{total,available,percent,used,free,active,inactive,buffers,cached,shared,slab\}} & \texttt{psutil.virtual\_memory()} & Cmd, Host, Tgt, Sys, D/G \\
+Host swap & \texttt{sys\_swap\_memory\_\{total,used,free,percent,sin,sout\}} & \texttt{psutil.swap\_memory()} & Cmd, Host, Tgt, Sys, D/G \\
+Global disk I/O & \texttt{sys\_disk\_io\_counters\_\{read/write\_count,read/write\_bytes,read/write\_time\}} & \texttt{psutil.disk\_io\_counters()} & Cmd, Host, Tgt, Sys, D/G \\
+Global network I/O & \texttt{sys\_net\_io\_counters\_\{bytes/packets\_sent/recv,errin,errout,dropin,dropout\}} & \texttt{psutil.net\_io\_counters()} & Cmd, Host, Tgt, Sys, D/G \\
+System GPU telemetry & \texttt{sys\_gpu\_\{gpu/mem\_util\_percent,mem\_used,mem\_free,mem\_total,power\_w,clock\_mhz\}} & NVIDIA NVML & Cmd, Host, Tgt, Sys; GPU only \\
 \bottomrule
 \end{tabular}%
 }
@@ -313,16 +313,16 @@ System GPU telemetry & \texttt{sys\_gpu\_\{gpu/mem\_util\_percent,mem\_used,mem\
 \toprule
 \textbf{Metric group} & \textbf{Flattened result field(s)} & \textbf{Source} & \textbf{Modes} \\
 \midrule
-Process CPU usage & \texttt{cpu\_percentages} & \texttt{psutil.Process.cpu\_percent()} & Cmd, Host, PID, Hyb, D/G \\
-Process CPU time & \texttt{cpu\_times\_\{user,system,iowait\}} & \texttt{cpu\_times()} & Cmd, Host, PID, Hyb, D/G \\
-Core memory values & \texttt{memory\_values\_\{rss,uss,pss,vms,shared,swap\}} & \texttt{memory\_full\_info()} & Cmd, Host, PID, Hyb, D/G \\
-Additional memory values & \texttt{memory\_values\_\{text,lib,data,dirty,active/inactive\_anon,active/inactive\_file,pgfault,pgmajfault\}} & \texttt{memory\_full\_info()} where available & Cmd, Host, PID, Hyb, D/G \\
-Process I/O & \texttt{io\_values\_\{read/write\_chars,read/write\_bytes,read/write\_count\}} & \texttt{io\_counters()} & Cmd, Host, PID, Hyb, D/G \\
-Context switches & \texttt{ctx\_switches\_\{voluntary,involuntary\}} & \texttt{num\_ctx\_switches()} & Cmd, Host, PID, Hyb, D/G \\
-Threads and file descriptors & \texttt{num\_threads}, \texttt{num\_fds} & \texttt{num\_threads()}, \texttt{num\_fds()} & Cmd, Host, PID, Hyb, D/G \\
-Scheduling data & \texttt{nice}, \texttt{ionice}, \texttt{cpu\_num}, \texttt{status} & Process scheduler/status APIs & Cmd, Host, PID, Hyb, D/G \\
-Identity and lifecycle metadata & \texttt{gids}, \texttt{uids}, \texttt{ppid}, \texttt{name}, \texttt{create\_time}, \texttt{terminal}, \texttt{username} & Process metadata APIs & Cmd, Host, PID, Hyb, D/G \\
-Process GPU telemetry & \texttt{gpu\_process\_\{mem\_used,sm\_util,mem\_util\}} & NVIDIA NVML process APIs & Cmd, Host, PID, Hyb; GPU only \\
+Process CPU usage & \texttt{cpu\_percentages} & \texttt{psutil.Process.cpu\_percent()} & Cmd, Host, Tgt, D/G \\
+Process CPU time & \texttt{cpu\_times\_\{user,system,iowait\}} & \texttt{cpu\_times()} & Cmd, Host, Tgt, D/G \\
+Core memory values & \texttt{memory\_values\_\{rss,uss,pss,vms,shared,swap\}} & \texttt{memory\_full\_info()} & Cmd, Host, Tgt, D/G \\
+Additional memory values & \texttt{memory\_values\_\{text,lib,data,dirty,active/inactive\_anon,active/inactive\_file,pgfault,pgmajfault\}} & \texttt{memory\_full\_info()} where available & Cmd, Host, Tgt, D/G \\
+Process I/O & \texttt{io\_values\_\{read/write\_chars,read/write\_bytes,read/write\_count\}} & \texttt{io\_counters()} & Cmd, Host, Tgt, D/G \\
+Context switches & \texttt{ctx\_switches\_\{voluntary,involuntary\}} & \texttt{num\_ctx\_switches()} & Cmd, Host, Tgt, D/G \\
+Threads and file descriptors & \texttt{num\_threads}, \texttt{num\_fds} & \texttt{num\_threads()}, \texttt{num\_fds()} & Cmd, Host, Tgt, D/G \\
+Scheduling data & \texttt{nice}, \texttt{ionice}, \texttt{cpu\_num}, \texttt{status} & Process scheduler/status APIs & Cmd, Host, Tgt, D/G \\
+Identity and lifecycle metadata & \texttt{gids}, \texttt{uids}, \texttt{ppid}, \texttt{name}, \texttt{create\_time}, \texttt{terminal}, \texttt{username} & Process metadata APIs & Cmd, Host, Tgt, D/G \\
+Process GPU telemetry & \texttt{gpu\_process\_\{mem\_used,sm\_util,mem\_util\}} & NVIDIA NVML process APIs & Cmd, Host, Tgt; GPU only \\
 \bottomrule
 \end{tabular}%
 }
@@ -334,53 +334,53 @@ Non-portable process fields are emitted with safe defaults when the host API doe
 
 \begin{table*}[htbp]
 \centering
-\caption{Container metrics. Hybrid mode combines compatible values across the selected containers under \texttt{container\_metrics}; secure Docker/gVisor script execution uses its standalone container result schema. The secure field column shows the compact names written to the local \texttt{container\_metrics.csv}.}
+\caption{Container metrics. Target monitoring combines values across the selected containers under \texttt{container\_metrics}; Docker/gVisor command or script execution uses its standalone container result schema. The D/G field column shows the compact names written to the local \texttt{container\_metrics.csv}.}
 \label{tab:container_metrics}
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{l l l l l}
 \toprule
-\textbf{Metric} & \textbf{Hybrid CSV field} & \textbf{Secure D/G local CSV field} & \textbf{Source} & \textbf{Modes} \\
+\textbf{Metric} & \textbf{Target CSV field} & \textbf{D/G local CSV field} & \textbf{Source} & \textbf{Modes} \\
 \midrule
-CPU usage percentage & \texttt{container\_metrics\_cpu\_percent} & \texttt{container\_cpu\_percent} & \texttt{cpu.stat} deltas & Hyb, D/G \\
-User CPU time & \texttt{container\_metrics\_user\_seconds} & \texttt{container\_cpu\_user\_seconds} & \texttt{cpu.stat[user\_usec]} & Hyb, D/G \\
-System CPU time & \texttt{container\_metrics\_system\_seconds} & \texttt{container\_cpu\_system\_seconds} & \texttt{cpu.stat[system\_usec]} & Hyb, D/G \\
+CPU usage percentage & \texttt{container\_metrics\_cpu\_percent} & \texttt{container\_cpu\_percent} & \texttt{cpu.stat} deltas & Tgt, D/G \\
+User CPU time & \texttt{container\_metrics\_user\_seconds} & \texttt{container\_cpu\_user\_seconds} & \texttt{cpu.stat[user\_usec]} & Tgt, D/G \\
+System CPU time & \texttt{container\_metrics\_system\_seconds} & \texttt{container\_cpu\_system\_seconds} & \texttt{cpu.stat[system\_usec]} & Tgt, D/G \\
 CPU normalization inputs & -- & \texttt{container\_cpu\_usage\_ns}, \texttt{container\_system\_cpu\_usage\_ns}, \texttt{container\_online\_cpus} & \texttt{cpu.stat}, host CPU time, quota & D/G \\
-Current memory & \texttt{container\_metrics\_memory\_current} & \texttt{container\_memory\_current} & \texttt{memory.current} & Hyb, D/G \\
+Current memory & \texttt{container\_metrics\_memory\_current} & \texttt{container\_memory\_current} & \texttt{memory.current} & Tgt, D/G \\
 Peak, limit, and percentage & -- & \texttt{container\_memory\_\{peak,limit,percent\}} & \texttt{memory.peak}, \texttt{memory.max}, derived & D/G \\
-Anonymous and file memory & \texttt{container\_metrics\_memory\_\{anon,file\}} & \texttt{container\_memory\_\{anon,file\}} & \texttt{memory.stat} & Hyb, D/G \\
-Swap & \texttt{container\_metrics\_memory\_swap} & \texttt{container\_memory\_swap} & \texttt{memory.swap.current} & Hyb, D/G \\
-Active/inactive memory & \texttt{container\_metrics\_memory\_\{active/inactive\_anon,active/inactive\_file\}} & \texttt{container\_memory\_\{active/inactive\_anon,active/inactive\_file\}} & \texttt{memory.stat} & Hyb, D/G \\
-Page faults & \texttt{container\_metrics\_memory\_\{pgfault,pgmajfault\}} & \texttt{container\_memory\_\{pgfault,pgmajfault\}} & \texttt{memory.stat} & Hyb, D/G \\
-Block-I/O bytes & \texttt{container\_metrics\_io\_\{read,write\}\_bytes} & \texttt{container\_blk\_\{read,write\}\_bytes} & \texttt{io.stat} & Hyb, D/G \\
-Block-I/O operations & \texttt{container\_metrics\_io\_\{read,write\}\_operations} & \texttt{container\_blk\_\{read,write\}\_ops} & \texttt{io.stat} & Hyb, D/G \\
+Anonymous and file memory & \texttt{container\_metrics\_memory\_\{anon,file\}} & \texttt{container\_memory\_\{anon,file\}} & \texttt{memory.stat} & Tgt, D/G \\
+Swap & \texttt{container\_metrics\_memory\_swap} & \texttt{container\_memory\_swap} & \texttt{memory.swap.current} & Tgt, D/G \\
+Active/inactive memory & \texttt{container\_metrics\_memory\_\{active/inactive\_anon,active/inactive\_file\}} & \texttt{container\_memory\_\{active/inactive\_anon,active/inactive\_file\}} & \texttt{memory.stat} & Tgt, D/G \\
+Page faults & \texttt{container\_metrics\_memory\_\{pgfault,pgmajfault\}} & \texttt{container\_memory\_\{pgfault,pgmajfault\}} & \texttt{memory.stat} & Tgt, D/G \\
+Block-I/O bytes & \texttt{container\_metrics\_io\_\{read,write\}\_bytes} & \texttt{container\_blk\_\{read,write\}\_bytes} & \texttt{io.stat} & Tgt, D/G \\
+Block-I/O operations & \texttt{container\_metrics\_io\_\{read,write\}\_operations} & \texttt{container\_blk\_\{read,write\}\_ops} & \texttt{io.stat} & Tgt, D/G \\
 Network counters & -- & \texttt{container\_net\_\{rx,tx\}\_\{bytes,packets,dropped,errors\}} & \texttt{/proc/<pid>/net/dev} & D/G \\
-Current tasks & \texttt{container\_metrics\_tasks\_current} & \texttt{container\_pids\_current} & \texttt{pids.current} & Hyb, D/G \\
+Current tasks & \texttt{container\_metrics\_tasks\_current} & \texttt{container\_pids\_current} & \texttt{pids.current} & Tgt, D/G \\
 \bottomrule
 \end{tabular}%
 }
 \vspace{2pt}
 \begin{minipage}{\textwidth}\footnotesize
-Cgroup v2 does not provide container VMS, RSS, USS, or PSS equivalents; SecBench therefore does not create such container fields. Hybrid values are sums across the selected independent container cgroups. In the secure AMQP/GUI CSV, the nested dictionaries retain the prefixes \texttt{container\_cpu\_stats\_*}, \texttt{container\_memory\_stats\_*}, \texttt{container\_io\_stats\_*}, \texttt{container\_network\_stats\_*}, and \texttt{container\_pids\_stats\_*} rather than the compact local names.
+Cgroup v2 does not provide container VMS, RSS, USS, or PSS equivalents; SecBench therefore does not create such container fields. Target-mode values are sums across the selected independent container cgroups. In the D/G AMQP/GUI CSV, the nested dictionaries retain the prefixes \texttt{container\_cpu\_stats\_*}, \texttt{container\_memory\_stats\_*}, \texttt{container\_io\_stats\_*}, \texttt{container\_network\_stats\_*}, and \texttt{container\_pids\_stats\_*} rather than the compact local names.
 \end{minipage}
 \end{table*}
 
 \begin{table*}[htbp]
 \centering
-\caption{Compatible process-plus-container aggregate metrics. These fields are produced only by hybrid monitoring.}
+\caption{Compatible target aggregate metrics, produced in Tgt whenever containers are selected.}
 \label{tab:aggregate_metrics}
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{l l l l}
 \toprule
 \textbf{Metric} & \textbf{Flattened result field} & \textbf{Definition} & \textbf{Modes} \\
 \midrule
-CPU usage percentage & \texttt{aggregated\_metrics\_cpu\_percent} & Process-tree CPU percentage + container-cgroup CPU percentage & Hyb \\
-User CPU time & \texttt{aggregated\_metrics\_user\_seconds} & Process user seconds + cgroup user seconds & Hyb \\
-System CPU time & \texttt{aggregated\_metrics\_system\_seconds} & Process system seconds + cgroup system seconds & Hyb \\
-Application RAM estimate & \texttt{aggregated\_metrics\_memory\_total\_estimate} & Process PSS + cgroup \texttt{memory.current} & Hyb \\
-Swap & \texttt{aggregated\_metrics\_memory\_swap} & Process swap + cgroup \texttt{memory.swap.current} & Hyb \\
-Storage read bytes & \texttt{aggregated\_metrics\_io\_read\_bytes} & Process storage-read bytes + cgroup read bytes & Hyb \\
-Storage write bytes & \texttt{aggregated\_metrics\_io\_write\_bytes} & Process storage-write bytes + cgroup write bytes & Hyb \\
-Current tasks & \texttt{aggregated\_metrics\_tasks\_current} & Process thread count + cgroup \texttt{pids.current} & Hyb \\
+CPU usage percentage & \texttt{aggregated\_metrics\_cpu\_percent} & Process-tree CPU percentage + container-cgroup CPU percentage & Tgt \\
+User CPU time & \texttt{aggregated\_metrics\_user\_seconds} & Process user seconds + cgroup user seconds & Tgt \\
+System CPU time & \texttt{aggregated\_metrics\_system\_seconds} & Process system seconds + cgroup system seconds & Tgt \\
+Application RAM estimate & \texttt{aggregated\_metrics\_memory\_total\_estimate} & Process PSS + cgroup \texttt{memory.current} & Tgt \\
+Swap & \texttt{aggregated\_metrics\_memory\_swap} & Process swap + cgroup \texttt{memory.swap.current} & Tgt \\
+Storage read bytes & \texttt{aggregated\_metrics\_io\_read\_bytes} & Process storage-read bytes + cgroup read bytes & Tgt \\
+Storage write bytes & \texttt{aggregated\_metrics\_io\_write\_bytes} & Process storage-write bytes + cgroup write bytes & Tgt \\
+Current tasks & \texttt{aggregated\_metrics\_tasks\_current} & Process thread count + cgroup \texttt{pids.current} & Tgt \\
 \bottomrule
 \end{tabular}%
 }
@@ -443,16 +443,16 @@ success, dockerfile, results_directory, logs, _ = \
 \vspace{\baselineskip}
 
 
-\item Hybrid PID-Plus-Container Monitoring\\
-    \label{subsec:ex_hybrid}
+\item Combined PID-and-Container Target Monitoring\\
+    \label{subsec:ex_target}
     
-    To demonstrate the framework's capability to monitor complex, distributed microservice architectures, we simulate a hybrid deployment consisting of both host-level processes and containerized worker nodes. The experimental workload comprises a single host-side orchestrator PID and three isolated Docker containers acting as parallel workers. To enforce strict resource boundaries, each worker container is constrained to 0.5 CPU cores and 512\,MB of RAM. 
+    To demonstrate the framework's capability to monitor complex, distributed microservice architectures, we simulate a combined target deployment consisting of both host-level processes and containerized worker nodes. The experimental workload comprises a single host-side orchestrator PID and three isolated Docker containers acting as parallel workers. To enforce strict resource boundaries, each worker container is constrained to 0.5 CPU cores and 512\,MB of RAM.
     
     To rigorously validate metric fidelity, the application executes in three distinct, sequential phases: (1) an initial idle period establishing a baseline, (2) a CPU-intensive phase executing a continuous prime number sieve algorithm, and (3) a combined CPU- and memory-intensive phase where continuous computation is paired with rapid memory allocation. 
 
     The following snippet illustrates how \textit{SecBench} initiates one synchronized monitoring loop targeting both the host orchestrator and the containerized workers:
 
-\begin{lstlisting}[language=Python, caption={Executing a hybrid benchmark targeting a host PID and multiple Docker containers.}, label={lst:hybrid_exec}]
+\begin{lstlisting}[language=Python, caption={Monitoring a combined target set containing a host PID and multiple Docker containers.}, label={lst:target_exec}]
 # Initialize the SecBench engine with 100ms high-frequency sampling
 bm = SecBench(
     interval=0.1,          
@@ -474,8 +474,8 @@ bm.benchmark_targets(
     \begin{figure}[!h]
         \centering
         \includegraphics[width=\textwidth]{images/exp_2.png} 
-        \caption{Hybrid deployment telemetry showing process and container CPU, container memory, and the aggregated RAM estimate.}
-        \label{fig:hybrid_monitoring}
+        \caption{Combined-target telemetry showing process and container CPU, container memory, and the aggregated RAM estimate.}
+        \label{fig:target_monitoring}
     \end{figure}
 
     \item Observer Effect Validation\\
