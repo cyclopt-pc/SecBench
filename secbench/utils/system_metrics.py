@@ -14,7 +14,7 @@ SYSTEM_METRIC_FIELDS = (
         "steal", "guest", "guest_nice",
     )),
     ("sys_cpu_stats", (
-        "ctx_switches", "interrupts", "soft_interrupts", "syscalls",
+        "ctx_switches", "interrupts", "soft_interrupts",
     )),
     ("sys_cpu_freq", ("current", "min", "max")),
     ("sys_virtual_memory", (
@@ -75,7 +75,6 @@ def sample_host_metrics():
             "ctx_switches": getattr(cpu_stats, "ctx_switches", 0),
             "interrupts": getattr(cpu_stats, "interrupts", 0),
             "soft_interrupts": getattr(cpu_stats, "soft_interrupts", 0),
-            "syscalls": getattr(cpu_stats, "syscalls", 0),
         },
         "sys_cpu_freq": ({
             "current": getattr(cpu_freq, "current", 0),

@@ -84,34 +84,34 @@
 %% \address{Address\fnref{label3}}
 %% \fntext[label3]{}
 
-\title{ SecBench: A secure benchmarker tool for comprehensive high-frequency system monitoring and secure execution}
+\title{ SecBench: A secure benchmarker tool for comprehensive high-frequency multi-layer monitoring and secure execution}
 
 %% use optional labels to link authors explicitly to addresses:
 %% \author[label1,label2]{}
 %% \address[label1]{}
 %% \address[label2]{}
 
-\author{A. Author}
+\author{Eleftherios Kalaitzidis\corref{cor1}}
+\ead{eleftherk@ece.auth.gr}
+\author{Dimosthenis Natsos}
+\ead{dcnatsos@ece.auth.gr}
+\author{Andreas Symeonidis}
+\ead{symeonid@ece.auth.gr}
 
-\address{Your institute, some address}
+\cortext[cor1]{Corresponding author.}
+
+\address{Electrical and Computer Engineering Dept., Aristotle University of Thessaloniki, Thessaloniki, Greece}
 
 \begin{abstract}
 %% Text of abstract 
 
 We present \textit{SecBench}, an open-source Python framework for multi-layer performance monitoring that combines passive monitoring with active workload execution and lifecycle orchestration, roles typically served by separate tools. Through its API, it provides four modes: command execution, multi-language script execution, monitoring of existing processes and containers, and system-wide monitoring. SecBench collects sub-second telemetry from process trees, Docker containers, and host resources while also preparing, launching, monitoring, enforcing timeouts, terminating, and recording commands and scripts on the host, in Docker, or in hardened gVisor sandboxes for secure execution. Experimental evaluation demonstrates fine-grained sampling with comparatively low observer overhead.
 
-% We present \textit{SecBench}, an open-source multistage performance monitoring Python framework, that combines passive performance monitoring with active workload execution and lifecycle orchestration. It provides four modes: command execution, multi-language script execution, monitoring of existing processes and containers, and system-wide monitoring. SecBench prepares and launches workloads, monitors recursive process trees, enforces timeouts, exports results and chooses the environment the experiment runs. It collects more than 40 resource metrics at sub-second intervals. Workloads can run on the host, in standard Docker containers, or in hardened gVisor sandboxes. Container telemetry is collected out-of-band through Linux cgroup\,v2. Experimental evaluation demonstrates fine-grained sampling with comparatively low observer overhead. 
-
-% -----------------
-% version2
-
-% We present \textit{SecBench}, an open-source Python framework for multi-stage performance monitoring that combines passive monitoring and active workload execution, roles typically served by separate tools. Unlike conventional monitoring stacks, SecBench collects sub-second telemetry from existing process trees, Docker containers, and host resources on a shared sampling timeline, without dedicated agents, exporters, or external time-series databases. Unlike execution-focused benchmark drivers, it also prepares, launches, monitors, enforces timeouts, terminates, and records commands and multi-language scripts on the host, in Docker, or in hardened gVisor sandboxes. Its four modes collect more than 40 resource metrics and recursively aggregate descendant processes.
-
 \end{abstract}
 
 \begin{keyword}
 %% keywords here, in the form: keyword \sep keyword
-System Monitoring \sep Performance Benchmarking \sep Secure Execution \sep gVisor
+System Monitoring \sep Multi-layer Monitoring \sep Performance Benchmarking \sep Secure Execution
 
 %% PACS codes here, in the form: \PACS code \sep code
 
@@ -138,7 +138,7 @@ C4 & Code versioning system used & git \\
 \hline
 C5 & Software code languages, tools, and services used & Python, Docker, gVisor, AMQP (CloudAMQP), PyNVML (NVML) \\
 \hline
-C6 & Compilation requirements, operating environments \& dependencies & Required: Linux OS, Python 3.9+, core Python dependencies. Optional: Docker Engine with readable cgroup\,v2 (container-target or isolated-execution modes), gVisor (\texttt{runsc}), NVIDIA/NVML, AMQP broker, Dash/Plotly, Node.js, and R. \\
+C6 & Compilation requirements, operating environments \& dependencies & Required: Linux OS, Python 3.9+, core Python dependencies. Mode-dependent: Docker Engine with readable cgroup\,v2 for container-target and isolated-execution modes; gVisor (\texttt{runsc}) for hardened execution. Optional: NVIDIA/NVML, AMQP broker, Dash/Plotly, Node.js, and R. \\
 \hline
 C7 & If available Link to developer documentation/manual & \url{https://github.com/Eleftherk/SecBench/blob/main/README.md} \\
 \hline
@@ -156,45 +156,28 @@ C8 & Support email for questions & eleftherk@ece.auth.gr\\
 
 \item Motivation and significance\\
 
-Software quality, and particularly performance efficiency, is an important concern for modern organisations and is often closely connected to system security. This has increased the need to evaluate software under realistic conditions, making performance testing and continuous resource monitoring common practices in both research and production. The tools used for these purposes can be broadly divided into two complementary categories: active workload-execution tools and passive performance-monitoring platforms. These categories have different objectives, but some experiments require capabilities from both.
+Software quality, and particularly performance efficiency, is an important concern for modern organisations and is often closely connected to system security. This has increased the need to evaluate software under realistic conditions, making performance testing and resource monitoring common in research and production. Tools used for these purposes can be divided into two complementary categories: active workload-execution tools and passive performance-monitoring platforms. These categories have different objectives, but some experiments require both.
 
-Active workload-execution tools are designed to run commands or programs under repeatable conditions and retain information about each execution, such as elapsed time and summary statistics. Many tools in this category focus on comparing execution times rather than recording continuous, multi-level CPU, memory, I/O, and process telemetry throughout the run. Features such as recursive process-tree monitoring, dependency preparation, container resource limits, timeout enforcement, process-tree termination, and isolated execution are also not commonly integrated into one workflow. Isolation becomes particularly important when the contents or behaviour of an evaluated program are not fully known. Standard Docker containers provide process isolation and resource control, while hardened runtimes such as gVisor introduce an additional user-space-kernel boundary for workloads requiring stronger isolation \cite{merkel2014docker,gvisor2020google,wang2022runtimes}. Sandboxing reduces risk, although it cannot make arbitrary code completely safe.
+Active workload-execution tools run commands or programs under repeatable conditions and retain information about elapsed time and summary statistics. Many of them focus on execution-time comparisons rather than recording continuous, multi-level CPU, memory, I/O, and process telemetry. Recursive process-tree monitoring, dependency preparation, container resource limits, timeout enforcement, process-tree termination, and isolated execution are rarely integrated into one workflow. Isolation is important when a program's contents or behaviour are not fully known. Docker provides process isolation and resource control, while gVisor adds a user-space-kernel boundary for stronger isolation \cite{merkel2014docker,gvisor2020google,wang2022runtimes}. Sandboxing reduces risk but cannot make arbitrary code completely safe.
 
-Passive monitoring platforms address a different need. They are primarily designed to observe running applications and infrastructure over long periods, allowing operators to inspect the current and historical resource usage of hosts, services, and containers. Within this domain, relevant challenges include the depth of observation, temporal resolution, monitoring overhead, deployment complexity, and the mechanism used to collect and transport measurements. Observation depth is particularly important, as prior work demonstrates the value of combining infrastructure- and application-level measurements for runtime adaptation \cite{taherizadeh2019dynamic}.
+Passive monitoring platforms address a different need. They observe running applications and infrastructure over long periods, allowing operators to inspect current and historical resource usage of hosts, services, and containers. Relevant challenges include observation depth, temporal resolution, monitoring overhead, deployment complexity, and how measurements are collected and transported. Observation depth is particularly important, as prior work demonstrates the value of combining infrastructure- and application-level measurements for runtime adaptation \cite{taherizadeh2019dynamic}.
+Such platforms commonly combine collectors, exporters, storage, and visualisation components for broad host and container observability \cite{prometheus2020monitoring,nodeexporter2023prometheus,cadvisor2023google}. This modular design is valuable but requires configuring and coordinating multiple services, targets, network connections, and data sources. Because collectors and exporters may refresh independently, a requested scrape or query interval does not necessarily guarantee fresh measurements from every layer \cite{prometheus_configuration,cadvisor_runtime_options}.
 
-Infrastructure-monitoring platforms commonly combine collectors, exporters, storage, and visualisation components to provide broad host and container observability \cite{prometheus2020monitoring,nodeexporter2023prometheus,cadvisor2023google}. This modular design is valuable for long-running systems, but it requires configuration and coordination of multiple services, targets, network connections, and data sources. Because collectors and exporters may refresh independently, a requested scrape or query interval does not necessarily guarantee fresh measurements from every monitored layer \cite{prometheus_configuration,cadvisor_runtime_options}.
+High monitoring frequency is useful when resource behaviour changes faster than a conventional multi-second monitoring interval. Coarse sampling may miss short-lived workloads, execution phases, resource bursts, and transient anomalies occurring between consecutive observations. Fine-grained runtime telemetry may also support downstream security and anomaly-detection methods. Previous research has shown that short behavioural traces from the first seconds of execution can support early malware classification \cite{rhode2018earlymalware}. Time-series monitoring is also used for anomaly detection in industrial control systems, where faster local detection can improve the response to abnormal behaviour \cite{ics_federated_2022}. A monitoring framework does not necessarily perform classification or mitigation itself, but it can provide the telemetry required by such downstream methods.
 
-% Monitoring platforms are often assembled from specialised collectors, exporters, storage systems, and visualisation tools. The widely used Prometheus--Grafana stack illustrates this model: Prometheus scrapes, stores, and queries time-series metrics, while exporters expose host or container data and Grafana provides visualisation \cite{prometheus_overview,prometheus_exporters}. This modular design is valuable for large-scale infrastructure observability, but it can require users to configure and coordinate multiple components, targets, network connections, and data sources. Its components also operate on independently configured schedules rather than one shared sampling clock: a platform can query an endpoint more frequently than the underlying collector refreshes its measurements. Consequently, a short query or scrape interval does not by itself guarantee equally fresh data from every monitoring layer \cite{cadvisor_runtime_options}.
-
-Fine temporal resolution is useful when resource behaviour changes faster than a conventional multi-second monitoring interval. Coarse sampling may miss short-lived workloads, execution phases, resource bursts, and transient anomalies occurring between consecutive observations. Fine-grained runtime telemetry may also support downstream security and anomaly-detection methods. Previous research has shown that short behavioural traces from the first seconds of execution can support early malware classification \cite{rhode2018earlymalware}. Time-series monitoring is also used for anomaly detection in industrial control systems, where faster local detection can improve the response to abnormal behaviour \cite{ics_federated_2022}. A monitoring framework does not necessarily perform classification or mitigation itself, but it can provide the telemetry required by such downstream methods.
-
-Increasing the sampling frequency, however, also increases the amount of monitoring work performed over time. Reading counters, traversing process trees, calculating values, and storing or transmitting samples consume CPU, memory, I/O, and scheduling time. This activity can change the timing or resource consumption of the workload being measured, producing what is known as the observer effect. Shorter intervals can provide greater temporal detail but may increase measurement overhead, while longer intervals reduce collection frequency but can hide brief events. Sampling frequency, information quality, and measurement impact must therefore be considered together \cite{mertz2023adaptive,dinga2023monitoring,popiolek2021low}. This relationship is not necessarily linear because it also depends on the collected metrics, number of targets, process-tree size, collection mechanism, and host system. Consequently, both the requested and achieved sampling intervals should be reported, together with the overhead introduced by the monitoring system.
+Increasing the sampling frequency, however, also increases monitoring work. Reading counters, traversing process trees, calculating values, and storing or transmitting samples consume CPU, memory, I/O, and scheduling time. This activity can change the measured workload's timing or resource consumption, producing the observer effect. Shorter intervals provide greater temporal detail but may increase overhead, while longer intervals reduce collection frequency but can hide brief events. Sampling frequency, information quality, and measurement impact must therefore be considered together \cite{mertz2023adaptive,dinga2023monitoring,popiolek2021low}. This relationship also depends on the collected metrics, number of targets, process-tree size, collection mechanism, and host system. Consequently, requested and achieved sampling intervals should be reported with the monitoring overhead.
 
 When practitioners need detailed telemetry for a workload whose execution must also be controlled, these limitations meet at the boundary between the two tool categories. They may need to combine an execution driver, one or more monitoring agents or exporters, a persistence layer, and a visualisation system, and then associate measurements from independently configured components with the correct workload execution.
 
-To address this gap, we introduce \textit{SecBench}, an integrated multi-layer framework with two complementary roles. In its monitoring role, it can observe existing host process trees, Docker containers, and the global host system, separately or together (three layers of observation). Its direct collection loop uses a configurable 0.1\,s default interval; all three layers of metrics are read in one collection iteration and recorded on a common timestamped row, while preserving their separate accounting domains and combining only compatible values. In its execution role, SecBench manages the full experiment lifecycle, from environment preparation and workload launch to multi-layer monitoring, timeout enforcement, process-tree termination, and structured result recording, while also supporting isolation-aware execution. Commands and multi-language scripts can run on the host, in Docker, or in hardened gVisor environments. For Docker and gVisor execution, the outer collector records host and container-cgroup fields in the same outer iteration, while the sandboxed process-tree stream remains separate inside the execution environment. All targets and modes are configured through a Python API, with local result storage and optional outbound AMQP streaming and Dash visualisation.
+To address this gap, we introduce \textit{SecBench}, an integrated multi-layer framework with two complementary roles. In its monitoring role, it can observe existing host process trees, Docker containers, and the global host system, separately or together (three layers of observation). Its direct collection loop uses a configurable 0.1\,s default interval; all three layers of metrics are read in one collection iteration and recorded on a common timestamped row, while preserving their separate accounting domains and combining only compatible values. In its execution role, SecBench manages the full experiment lifecycle, from environment preparation and workload execution to multi-layer monitoring, timeout enforcement, process-tree termination, and structured result recording, while also supporting isolation-aware execution. Commands and multi-language scripts can run on the host, in Docker, or in hardened gVisor environments. For Docker and gVisor execution, the outer collector records host and container-cgroup fields in the same outer iteration, while the sandboxed process-tree stream remains separate inside the execution environment. All targets and modes are configured through a Python API, with local result storage and optional outbound AMQP streaming and Dash visualisation.
 
-
-
-
-% To address this gap, we introduce \textit{SecBench}, an integrated, multi-layer framework that combines passive monitoring with active workload execution. In its passive role, SecBench can monitor existing process trees, Docker containers, or the host system as a whole. This allows users to monitor selected parts of an existing infrastructure without requiring SecBench to launch them. In its active role, it prepares, launches, monitors, enforces timeouts, terminates, and records commands and multi-language scripts. Workloads can execute on the host, in standard Docker containers, or within hardened gVisor sandboxes for secure execution when required.
-
-% SecBench collects telemetry at the host-system, process-tree, and container-cgroup levels while preserving the distinctions between these accounting domains. When existing processes and containers are monitored together, they are sampled within the same collection loop and assigned a common timestamp; only definitionally compatible cross-domain values are combined. Process and system information is collected through operating-system interfaces, while container telemetry is read out-of-band from the host's Linux cgroup\,v2 hierarchy. This avoids placing a conventional monitoring agent inside a Docker or gVisor workload.
-
-% The core workflow integrates metric collection, structured local persistence, execution metadata, and lifecycle management through a Python API. Local experiments do not require an exporter or external time-series database. When live or remote monitoring is enabled, SecBench uses an outbound AMQP push path to publish collected metric batches to a broker. The monitored host therefore does not need to expose an inbound telemetry endpoint, although the AMQP broker remains a network service. An optional Dash interface consumes these streams for visualisation.
-
-\subsection*{Related Work}
+\subsection*{1.1 Related Work}
 
 The software-performance evaluation landscape includes general infrastructure-monitoring platforms, system-tracing tools, and active benchmark drivers. These approaches provide complementary capabilities, but they generally address different monitoring layers and stages of an experiment. The comparison below focuses on the features relevant to workload-scoped evaluation: host, process-tree, and container monitoring; temporal resolution; recursive process aggregation; hardware telemetry; and controlled execution.
 
 For continuous infrastructure observability, general-purpose monitoring stacks are widely used; a common configuration combines Prometheus with exporters and visualisation tools that communicate over HTTP. Prometheus scrapes metrics exposed by exporters such as \texttt{node\_exporter} for host telemetry and cAdvisor for container telemetry \cite{prometheus2020monitoring,nodeexporter2023prometheus,cadvisor2023google}. This architecture provides broad visibility across long-running systems, but requires several components, targets, and data sources to be configured and coordinated.
 
-
-Prometheus supports sub-second scrape scheduling \cite{prometheus_configuration}; however, cAdvisor refreshes container statistics through an independent housekeeping cycle \cite{cadvisor_runtime_options}. A short scrape interval therefore does not necessarily ensure fresh container measurements. Moreover, the Prometheus stack supports continuous infrastructure observability rather than managing the lifecycle of one benchmark workload.
-
-% For continuous infrastructure observability, general-purpose monitoring stacks are widely deployed. A standard open-source stack typically combines Prometheus for time-series metric collection, storage, and querying with Grafana for visualisation \cite{prometheus2020monitoring}. Prometheus obtains measurements by scraping HTTP endpoints exposed by specialised exporters. For example, \texttt{node\_exporter} provides host-level telemetry, whereas cAdvisor collects and exports container metrics \cite{nodeexporter2023prometheus,cadvisor2023google}. This architecture offers broad and scalable visibility across long-running systems, but monitoring a host and its containers requires the Prometheus server, the appropriate exporters, scrape targets, network connectivity, and Grafana data sources to be configured and coordinated.
-
-% Prometheus supports sub-second scrape scheduling \cite{prometheus_configuration}; however, the scrape interval specifies how often Prometheus queries an endpoint and does not necessarily determine how often an exporter refreshes its underlying data. In particular, cAdvisor collects container statistics through a separately configurable housekeeping cycle \cite{cadvisor_runtime_options}. Thus, a short scrape interval alone does not ensure that every returned container value represents a fresh measurement. Moreover, Prometheus, node-exporter, and cAdvisor are designed for continuous infrastructure observability rather than for managing the lifecycle of one benchmark workload. They do not natively prepare and launch an evaluated command, enforce its timeout, terminate its complete descendant process tree, and record the resulting telemetry as one workload-scoped experiment.
+Prometheus supports sub-second scrape scheduling \cite{prometheus_configuration}; however, cAdvisor refreshes container statistics through an independent housekeeping cycle \cite{cadvisor_runtime_options}. In our experiments, cAdvisor could not sustain the shortest tested Prometheus scrape interval of 100\,ms and generally did not refresh container measurements at the requested cadence, even when scrapes completed. Moreover, the Prometheus stack supports continuous infrastructure observability rather than managing the lifecycle of one benchmark workload.
 
 Other solutions include Netdata \cite{netdata2023monitoring}, which provides an integrated monitoring engine and local dashboard, and Datadog, which uses an Agent and cloud services to collect and analyse operational telemetry \cite{datadog2023agent}. Netdata collects most metrics at one-second granularity \cite{netdata_update_every}, while Datadog standard integrations use a default 15\,s collection interval and specialised checks depend on their individual configuration and Agent scheduling \cite{datadog_collection_interval}. Both platforms are well suited to continuous monitoring, dashboards, and alerting, but their collection intervals are determined by individual collectors or integrations rather than by a workload-scoped sub-second sampling loop.
 
@@ -204,9 +187,7 @@ Conversely, active benchmark drivers such as Hyperfine and GNU \texttt{time} nat
 
 Hardware telemetry is another difference among the compared tools. Prometheus deployments normally require additional exporters, such as NVIDIA's DCGM Exporter, to collect GPU metrics. Sysdig and Datadog provide GPU visibility through specialised integrations or plugins, whereas active timing drivers do not collect hardware telemetry. Table~\ref{table:comparison} summarises these differences. 
 
-% In this context, \textit{SecBench} is positioned as an integrated framework for the specific intersection of controlled execution and multi-layer high frequency monitoring, with minimall resource needs.  
-
-In this context, \textit{SecBench} is positioned at the intersection of controlled execution and multi-layer, high-frequency monitoring. It addresses coarse sampling, independently scheduled observations, and the integration of multiple tools by combining direct host, process-tree, and container telemetry with execution-environment management, full experiment-lifecycle orchestration, and secure Docker or gVisor isolation through one Python API.
+In this context, \textit{SecBench} is positioned at the intersection of controlled execution and multi-layer, high-frequency monitoring. It addresses coarse sampling, independently scheduled observations, and the integration of multiple tools by combining direct host, container and workload process-tree telemetry with execution-environment management, full experiment-lifecycle orchestration, and secure Docker or gVisor isolation through one Python API.
 
 
 \begin{table*}[htbp]
@@ -214,16 +195,48 @@ In this context, \textit{SecBench} is positioned at the intersection of controll
 \caption{Comparison of SecBench against existing monitoring and benchmarking tools.}
 \label{table:comparison}
 \resizebox{\textwidth}{!}{%
-\begin{tabular}{l l l l l l l l}
+\begin{tabular}{l l l}
 \toprule
-\textbf{Tool} & \textbf{Role} & \textbf{Network mode} & \textbf{Sampling interval / mechanism} & \textbf{Container telemetry} & \textbf{Recursive PID tree} & \textbf{GPU telemetry source} & \textbf{Launches sandboxed workload} \\
+\textbf{Tool} & \textbf{Role} & \textbf{Network mode} \\
 \midrule
-Prometheus Stack (w/ Exporters) \cite{prometheus2020monitoring, prometheus_configuration, cadvisor2023google, nodeexporter2023prometheus} & Infrastructure monitor & Inbound HTTP pull & Sub-second scrape scheduling; fresh interval exporter-dependent & cAdvisor exporter & No & External exporter & No \\
-Sysdig Agent \cite{sysdig2023agent} & System tracing & Agent / SaaS & Event-driven & Runtime visibility & No & Plugin / integration & No \\
-Datadog Agent \cite{datadog2023agent, datadog_collection_interval} & Infrastructure monitor & Outbound SaaS agent & Check / integration-dependent & Agent integration & No & Agent integration & No \\
-Netdata \cite{netdata2023monitoring, netdata_update_every} & Infrastructure monitor & Local dashboard / outbound cloud & 1\,s minimum chart resolution & Built-in collectors & No & Built-in collectors & No \\
-Hyperfine \cite{hyperfine2018peter} & CLI benchmark driver & None (local) & Post-run summary & No & No & No & No (local command only) \\
-\textbf{SecBench} & \textbf{Benchmarking \& infrastructure monitor} & \textbf{Outbound AMQP push} & \textbf{Direct collection at 0.1\,s} & \textbf{Host cgroup\,v2} & \textbf{Yes} & \textbf{Built-in PyNVML} & \textbf{Docker / gVisor} \\
+Prometheus Stack (w/ Exporters) \cite{prometheus2020monitoring, prometheus_configuration, cadvisor2023google, nodeexporter2023prometheus} & Infrastructure monitor & Inbound HTTP pull \\
+Sysdig Agent \cite{sysdig2023agent} & System tracing & Agent / SaaS \\
+Datadog Agent \cite{datadog2023agent, datadog_collection_interval} & Infrastructure monitor & Outbound SaaS agent \\
+Netdata \cite{netdata2023monitoring, netdata_update_every} & Infrastructure monitor & Local dashboard / outbound cloud \\
+Hyperfine \cite{hyperfine2018peter} & CLI benchmark driver & None (local) \\
+\textbf{SecBench} & \textbf{Benchmarking \& infrastructure monitor} & \textbf{Outbound AMQP push} \\
+\bottomrule
+\end{tabular}%
+}
+\vspace{4pt}
+
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{l l l}
+\toprule
+\textbf{Tool} & \textbf{Sampling interval / mechanism} & \textbf{Container telemetry} \\
+\midrule
+Prometheus & Sub-second scrape scheduling; fresh interval exporter-dependent & cAdvisor exporter \\
+Sysdig & Event-driven & Runtime visibility \\
+Datadog & Check / integration-dependent & Agent integration \\
+Netdata & 1\,s minimum chart resolution & Built-in collectors \\
+Hyperfine & Post-run summary & No \\
+\textbf{SecBench} & \textbf{Direct collection at minimum 0.1\,s} & \textbf{Host-side cgroup\,v2 and procfs} \\
+\bottomrule
+\end{tabular}%
+}
+\vspace{4pt}
+
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{l l l l}
+\toprule
+\textbf{Tool} & \textbf{Recursive PID tree} & \textbf{GPU telemetry source} & \textbf{Launches sandboxed workload} \\
+\midrule
+Prometheus & No & External exporter & No \\
+Sysdig & No & Plugin / integration & No \\
+Datadog & No & Agent integration & No \\
+Netdata & No & Built-in collectors & No \\
+Hyperfine & No & No & No (local command only) \\
+\textbf{SecBench} & \textbf{Yes} & \textbf{Built-in PyNVML} & \textbf{Docker / gVisor} \\
 \bottomrule
 \end{tabular}%
 }
@@ -240,15 +253,15 @@ Hyperfine \cite{hyperfine2018peter} & CLI benchmark driver & None (local) & Post
 \begin{figure*}[htbp]
     \centering
     \includegraphics[width=\textwidth]{images/Arch.jpeg}
-    \caption{Architecture of SecBench, showing its execution modes, telemetry sources, and data-export paths.}
+    \caption{Architecture of SecBench.}
     \label{fig:secbench_architecture}
 \end{figure*}
 
 \begin{itemize}
 \item \textbf{Universal Telemetry \& Benchmarking Engine:} Acting as the framework's core orchestrator, this engine implements the multi-mode benchmarking logic for standalone commands, multi-language scripts, existing PID and container targets, and system-wide monitoring. It continuously tracks system-level and process-tree metrics (e.g. CPU, multiple memory fields, I/O, NVIDIA GPU utilization) at high-frequency, sub-second intervals (0.1\,s in the reported experiments) using recursive child-process aggregation and coordinates multi-layer monitoring. Furthermore, this engine is responsible for data serialization, writes local results when configured, and publishes the extracted telemetry to outbound AMQP message queues (e.g., CloudAMQP) when streaming is enabled.    
-    \item \textbf{Safe Multi-Runtime Container Orchestration:} This component governs the entire container lifecycle, enabling seamless transitions between standard Docker (\texttt{runc}) execution and hardened user-space kernel sandboxing via Google gVisor (\texttt{runsc}). It enforces resource boundaries (e.g., CPU quotas and memory caps) for resource-controlled workload isolation. Crucially, it collects high-resolution container telemetry out-of-band directly from the host's \texttt{cgroup\,v2} interface, bypassing sandbox interception penalties, while at the same time it captures the host-wide metrics. It operates concurrently with the main engine to log these metrics locally and stream them to the AMQP queues.
+    \item \textbf{Safe Multi-Runtime Container Orchestration:} This component governs the entire container lifecycle, enabling seamless transitions between standard Docker (\texttt{runc}) execution and hardened user-space kernel sandboxing via Google gVisor (\texttt{runsc}). It enforces resource boundaries (e.g., CPU quotas and memory caps) for resource-controlled workload isolation. Containerized workloads use Docker's default bridge network without published host ports, but SecBench does not restrict outbound connections, allowing workloads inside the container to access the Internet when it is reachable from the host. Crucially, it collects most container resource telemetry out-of-band directly from the host's \texttt{cgroup\,v2} filesystem, bypassing sandbox interception penalties, while at the same time it captures the host-wide metrics. It operates concurrently with the main engine to log these metrics locally and stream them to the AMQP queues.
     
-    \item \textbf{Reactive Visual Analytics GUI:} An optional, lightweight, interactive web dashboard built with Dash \cite{plotly2015dash} and Plotly. This component dynamically queries the AMQP broker to discover active telemetry queues, ingests the real-time data streams, and renders synchronized, multi-metric time-series visualizations. Additionally, it persists the incoming distributed data to local storage on the observer's machine, ensuring researchers have easily accessible, structured datasets (CSV) for post-execution analysis.
+    \item \textbf{Reactive Visual Analytics GUI:} An optional, lightweight, interactive web dashboard built with Dash \cite{plotly2015dash} and Plotly. This component dynamically queries the AMQP broker to discover active telemetry queues, ingests the real-time data streams, and renders synchronized, multi-metric time-series visualizations. It also persists incoming data locally as structured CSV datasets for post-execution analysis.
 \end{itemize}
 
 \vspace{\baselineskip} 
@@ -259,136 +272,41 @@ Hyperfine \cite{hyperfine2018peter} & CLI benchmark driver & None (local) & Post
 
 
 \begin{itemize}
-    \item \textbf{Command Execution:} Executes commands (e.g., \texttt{./my\_binary}) either on the host, in standard Docker, or under gVisor. For container execution, SecBench copies the command workspace into a fixed \texttt{python:3.12-bookworm} monitoring image based on Debian GNU/Linux 12 (Bookworm); an optional trusted build-time setup file can do any needed setup in the inveronment such as installing another language runtime, compile the workload, or prepare selected executable permissions before measurement begins. The framework recursively tracks the primary process and all spawned child processes until natural termination or a configured timeout is reached. Host execution records the process metrics in Table~\ref{tab:process_metrics} and the global host metrics in Table~\ref{tab:system_metrics}. During Docker/gVisor execution, the inner SecBench instance records the sandboxed process tree in its own stream, while the outer collector records the host-system and container-cgroup fields from Tables~\ref{tab:system_metrics} and~\ref{tab:container_metrics} together on each outer sampling tick.
+    \item \textbf{Command Execution:} Executes commands (e.g., \texttt{./my\_binary}) either on the host, in standard Docker, or under gVisor. For container execution, SecBench copies the command workspace into a Debian GNU/Linux 12 (Bookworm) image; an optional trusted build-time setup file can do any needed setup in the environment, such as installing another language runtime, compiling the workload, or setting selected executable permissions before measurement begins. The framework recursively tracks the primary process and all spawned child processes until natural termination or a configured timeout is reached. Host execution records process-tree and global host telemetry, while Docker/gVisor execution maintains the sandboxed process-tree stream separately from the outer host and container-cgroup telemetry summarized in Table~\ref{tab:metric_summary}.
 
     \item \textbf{Multi-Language Script Orchestration:} Automates the benchmarking of raw scripts by dynamically resolving dependencies (supporting Python via \texttt{venv}, Node.js, and R). Like command execution, this mode can run workloads on the bare-metal host, in standard Docker containers (\texttt{runc}), or in hardened gVisor sandboxes (\texttt{runsc}), and applies the same lifecycle and multi-layer monitoring behaviour.
 
-    % \item \textbf{Multi-Language Script Orchestration:} Automates the benchmarking of raw scripts by dynamically resolving dependencies (supporting Python via \texttt{venv}, Node.js, and R). Crucially, this mode ensures secure execution by allowing to seamlessly transition the workload between the bare-metal host, standard Docker containers (\texttt{runc}), or hardened gVisor sandboxes (\texttt{runsc}) like with command execution. Again the framework continuously monitors the workload until natural termination or a defined timeout is reached. Host execution reports the process and system fields in Tables~\ref{tab:process_metrics} and~\ref{tab:system_metrics}. During Docker/gVisor execution, an inner SecBench instance records the sandboxed workload's process-tree fields from Table~\ref{tab:process_metrics} in its own stream, while the outer collector records the host-system and container-cgroup fields from Tables~\ref{tab:system_metrics} and~\ref{tab:container_metrics} together on the same outer timestamped row.
+    \item \textbf{Existing-Target Monitoring:} Monitors externally running host PIDs, Docker containers, or both within one collection loop. PID descendants are discovered recursively, while most container resource values are read from cgroup\,v2 and network counters from procfs. Monitoring ends when the optional \texttt{duration} expires, a selected root PID exits, a container becomes permanently unavailable, or the user interrupts the session. Each timestamped sample keeps host, process-tree, aggregate-container, and per-container values separate; only compatible cross-domain calculations, including the estimate combining process PSS with container memory, are stored under \texttt{aggregated\_metrics}.
 
-    \item \textbf{Existing-Target Monitoring:} Monitors externally running host PIDs, Docker containers, or both. PID descendants are discovered recursively and container values are read from cgroup\,v2 hierarchies. The request is rejected before collection if a selected PID is invalid or inaccessible, or a selected container or its cgroup cannot be resolved, avoiding unintended partial target sets. Monitoring stops when the optional \texttt{duration} expires, a selected root PID exits, a selected container becomes permanently unavailable, or the user interrupts the session. Temporarily unavailable containers are retried while other targets continue; each row records the number of complete container samples, and a separate log file records why unavailable-container metrics are absent.
-    Host, process, aggregate-container, and per-container values remain separate on each sample. Only definitionally compatible cross-domain values are stored under \texttt{aggregated\_metrics}. In particular, the total-RAM indicator is an estimate formed from host-process PSS plus container \texttt{memory.current}.
-    
-    % \item \textbf{Existing-Target Monitoring:} Monitors externally running host PIDs, Docker containers, or both through one public method. PID descendants are discovered recursively, while container values are read from their cgroup v2 hierarchies. The complete request is rejected before collection if any selected PID is invalid or inaccessible, or if any selected container does not exist or its cgroup v2 hierarchy cannot be resolved, avoiding unintended partial target sets. Monitoring stops when the optional \texttt{duration} expires, any selected root PID exits, a selected container becomes permanently unavailable, or the user manually interrupts the session. If a container cannot be sampled temporarily after collection has begun, the other targets continue, the container is retried in subsequent iterations, and \texttt{container\_metrics\_available\_containers} records how many container samples were complete in each iteration (Table~\ref{tab:container_metrics}). Each unavailability event is also appended to \texttt{container\_unavailable-{analysis\_id}.jsonl}, together with its timestamp, container identifier and name, observed status, failure reason, and error message. Compatible telemetry from later monitoring sessions can be appended under the same analysis identifier, with absolute timestamps preserving the intervening gap. The accounting domains remain separate on each timestamped CSV row: host-wide measurements are stored in the \texttt{sys\_*} fields of Table~\ref{tab:system_metrics}, process fields remain process-only as defined in Table~\ref{tab:process_metrics}, the cgroup sum is stored under \texttt{container\_metrics} as defined in Table~\ref{tab:container_metrics}, and each selected container is retained separately under \texttt{container\_{name}\_metrics} (Table~\ref{tab:container_metrics}). Whenever containers are selected, definitionally compatible calculations are also stored under \texttt{aggregated\_metrics} (Table~\ref{tab:aggregate_metrics}); these include the process contribution when PID targets are present. In particular, the total-RAM indicator is explicitly an estimate formed from host-process PSS plus container \texttt{memory.current}, with the relevant process and container metrics defined in Tables~\ref{tab:process_metrics} and~\ref{tab:container_metrics}; container memory is never inserted into process RSS or VMS (Table~\ref{tab:process_metrics}).
- 
-    \item \textbf{System-Wide Baseline:} Provides the global telemetry in Table~\ref{tab:system_metrics} without targeting a specific process, container, or command. Because it does not track a specific workload lifecycle, this baseline monitoring mode runs continuously until manually interrupted by the researcher; compatible later sessions can append to the same analysis output.
+    \item \textbf{System-Wide Baseline:} Provides global host telemetry without targeting a specific process, container, or command. Because it does not track a specific workload lifecycle, this baseline monitoring mode runs continuously until manually interrupted by the researcher; compatible later sessions can append to the same analysis output.
     
 \end{itemize}
 
-Across all modes, \textit{SecBench} stores host-system, process-tree, container-cgroup, and compatible aggregate values as separate timestamped accounting domains. Tables~\ref{tab:system_metrics}--\ref{tab:aggregate_metrics} identify each metric's source and the modes that produce it: \textbf{Cmd} (host command), \textbf{Host} (host-side script), \textbf{Tgt} (existing PID targets, container targets, or both), \textbf{Sys} (system-only), and \textbf{D/G} (script or command executed in Docker or gVisor).
-
-
-% To support these four modes, \textit{SecBench} relies on several core architectural capabilities designed to maximize data resolution while measuring and limiting the observer effect. The framework supports high-frequency, sub-second sampling (0.1\,s in the reported experiments). At every sample tick, it can extract resource dimensions from four distinct accounting domains: host-system, process-tree, container-cgroup, and compatible process-plus-container aggregates. These domains are kept separate in the result schema. Process-only values such as RSS, USS, PSS, VMS, file descriptors, and context switches are never presented as native container-cgroup values. Every time series includes a sample timestamp, and dictionary fields are flattened into underscore-separated CSV and GUI column names. Tables~\ref{tab:system_metrics}, \ref{tab:process_metrics}, \ref{tab:container_metrics}, and \ref{tab:aggregate_metrics} list the collected fields and the execution modes in which they are produced. The mode abbreviations are: \textbf{Cmd} (host command), \textbf{Host} (host-side script), \textbf{Tgt} (existing PID targets, container targets, or both), \textbf{Sys} (system-only), and \textbf{D/G} (script or command executed in Docker or gVisor).\\
-
+Across all modes, \textit{SecBench} stores host-system, process-tree, container, and compatible aggregate values as separate timestamped accounting domains. Table~\ref{tab:metric_summary} summarizes the monitored layers, metric categories, collection sources, and operational modes: \textbf{Cmd} (host command), \textbf{Host} (host-side script), \textbf{Tgt} (existing PID targets, container targets, or both), \textbf{Sys} (system-only), and \textbf{D/G} (script or command executed in Docker or gVisor).
+Host-only execution and monitoring remain available without Docker; container monitoring and isolated execution require Docker Engine with cgroup\,v2 enabled and readable by SecBench.
 
 \begin{table*}[htbp]
 \centering
-\caption{System-wide metrics. These values describe the host rather than a selected process or container. An asterisk denotes the listed dictionary's flattened subfields.}
-\label{tab:system_metrics}
-\resizebox{\textwidth}{!}{%
-\begin{tabular}{l l l l}
+\caption{Summary of SecBench telemetry layers, metric categories, principal collection sources, and available modes.}
+\label{tab:metric_summary}
+\footnotesize
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{0.14\textwidth} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}p{0.21\textwidth} >{\raggedright\arraybackslash}p{0.18\textwidth}@{}}
 \toprule
-\textbf{Metric group} & \textbf{Flattened result field(s)} & \textbf{Source} & \textbf{Modes} \\
+\textbf{Monitoring layer} & \textbf{Metric categories} & \textbf{Main source} & \textbf{Available modes} \\
 \midrule
-Host CPU time & \texttt{sys\_cpu\_times\_\{user,nice,system,idle,iowait,irq,softirq,steal,guest,guest\_nice\}} & \texttt{psutil.cpu\_times()} & Cmd, Host, Tgt, Sys, D/G \\
-Host CPU usage & \texttt{sys\_cpu\_percent} & \texttt{psutil.cpu\_percent()} & Cmd, Host, Tgt, Sys, D/G \\
-CPU-state percentages & \texttt{sys\_cpu\_times\_percent\_*} & \texttt{psutil.cpu\_times\_percent()} & Cmd, Host, Tgt, Sys, D/G \\
-CPU statistics & \texttt{sys\_cpu\_stats\_\{ctx\_switches,interrupts,soft\_interrupts,syscalls\}} & \texttt{psutil.cpu\_stats()} & Cmd, Host, Tgt, Sys, D/G \\
-CPU frequency & \texttt{sys\_cpu\_freq\_\{current,min,max\}} & \texttt{psutil.cpu\_freq()} & Cmd, Host, Tgt, Sys, D/G \\
-Host physical memory & \texttt{sys\_virtual\_memory\_\{total,available,percent,used,free,active,inactive,buffers,cached,shared,slab\}} & \texttt{psutil.virtual\_memory()} & Cmd, Host, Tgt, Sys, D/G \\
-Host swap & \texttt{sys\_swap\_memory\_\{total,used,free,percent,sin,sout\}} & \texttt{psutil.swap\_memory()} & Cmd, Host, Tgt, Sys, D/G \\
-Global disk I/O & \texttt{sys\_disk\_io\_counters\_\{read/write\_count,read/write\_bytes,read/write\_time\}} & \texttt{psutil.disk\_io\_counters()} & Cmd, Host, Tgt, Sys, D/G \\
-Global network I/O & \texttt{sys\_net\_io\_counters\_\{bytes/packets\_sent/recv,errin,errout,dropin,dropout\}} & \texttt{psutil.net\_io\_counters()} & Cmd, Host, Tgt, Sys, D/G \\
-System GPU telemetry & \texttt{sys\_gpu\_\{gpu/mem\_util\_percent,mem\_used,mem\_free,mem\_total,power\_w,clock\_mhz\}} & NVIDIA NVML & Cmd, Host, Tgt, Sys; GPU only \\
+Host system & CPU, memory, swap, disk I/O, network, GPU & psutil, NVML & Cmd, Host, Tgt, Sys, D/G \\
+Process tree & CPU, CPU time, RSS/USS/PSS/VMS, I/O, context switches, threads, FDs, scheduling, GPU & psutil, NVML & Cmd, Host, Tgt, D/G \\
+Container & CPU, memory, swap, page faults, block I/O, network, tasks & cgroup v2, procfs & Tgt, D/G \\
+Compatible aggregates & CPU, CPU time, RAM estimate, swap, I/O, tasks & Derived from compatible process/container values & Tgt \\
 \bottomrule
-\end{tabular}%
-}
-\end{table*}
-
-\begin{table*}[htbp]
-\centering
-\caption{Process-tree metrics. Values are aggregated across the selected roots and their recursively discovered descendants. In D/G execution, these fields describe the sandboxed workload processes and remain distinct from the outer container-cgroup measurements.}
-\label{tab:process_metrics}
-\resizebox{\textwidth}{!}{%
-\begin{tabular}{l l l l}
-\toprule
-\textbf{Metric group} & \textbf{Flattened result field(s)} & \textbf{Source} & \textbf{Modes} \\
-\midrule
-Process CPU usage & \texttt{cpu\_percentages} & \texttt{psutil.Process.cpu\_percent()} & Cmd, Host, Tgt, D/G \\
-Process CPU time & \texttt{cpu\_times\_\{user,system,iowait\}} & \texttt{cpu\_times()} & Cmd, Host, Tgt, D/G \\
-Core memory values & \texttt{memory\_values\_\{rss,uss,pss,vms,shared,swap\}} & \texttt{memory\_full\_info()} & Cmd, Host, Tgt, D/G \\
-Additional memory values & \texttt{memory\_values\_\{text,lib,data,dirty,active/inactive\_anon,active/inactive\_file,pgfault,pgmajfault\}} & \texttt{memory\_full\_info()} where available & Cmd, Host, Tgt, D/G \\
-Process I/O & \texttt{io\_values\_\{read/write\_chars,read/write\_bytes,read/write\_count\}} & \texttt{io\_counters()} & Cmd, Host, Tgt, D/G \\
-Context switches & \texttt{ctx\_switches\_\{voluntary,involuntary\}} & \texttt{num\_ctx\_switches()} & Cmd, Host, Tgt, D/G \\
-Threads and file descriptors & \texttt{num\_threads}, \texttt{num\_fds} & \texttt{num\_threads()}, \texttt{num\_fds()} & Cmd, Host, Tgt, D/G \\
-Scheduling data & \texttt{nice}, \texttt{ionice}, \texttt{cpu\_num}, \texttt{status} & Process scheduler/status APIs & Cmd, Host, Tgt, D/G \\
-Identity and lifecycle metadata & \texttt{gids}, \texttt{uids}, \texttt{ppid}, \texttt{name}, \texttt{create\_time}, \texttt{terminal}, \texttt{username} & Process metadata APIs & Cmd, Host, Tgt, D/G \\
-Process GPU telemetry & \texttt{gpu\_process\_\{mem\_used,sm\_util,mem\_util\}} & NVIDIA NVML process APIs & Cmd, Host, Tgt; GPU only \\
-\bottomrule
-\end{tabular}%
-}
+\end{tabularx}
 \vspace{2pt}
 \begin{minipage}{\textwidth}\footnotesize
-Non-portable process fields are emitted with safe defaults when the host API does not expose them. Detailed identity and scheduling fields can be suppressed with \texttt{exclude\_non\_aggregated=True}.
+Complete field names, output schemas, and mode-specific details are available in the project documentation.
 \end{minipage}
 \end{table*}
 
-\begin{table*}[htbp]
-\centering
-\caption{Container metrics. Target monitoring combines values across the selected containers under \texttt{container\_metrics}; Docker/gVisor command or script execution uses its standalone container result schema. The D/G field column shows the compact names written to the local \texttt{container\_metrics.csv}.}
-\label{tab:container_metrics}
-\resizebox{\textwidth}{!}{%
-\begin{tabular}{l l l l l}
-\toprule
-\textbf{Metric} & \textbf{Target CSV field} & \textbf{D/G local CSV field} & \textbf{Source} & \textbf{Modes} \\
-\midrule
-CPU usage percentage & \texttt{container\_metrics\_cpu\_percent} & \texttt{container\_cpu\_percent} & \texttt{cpu.stat} deltas & Tgt, D/G \\
-User CPU time & \texttt{container\_metrics\_user\_seconds} & \texttt{container\_cpu\_user\_seconds} & \texttt{cpu.stat[user\_usec]} & Tgt, D/G \\
-System CPU time & \texttt{container\_metrics\_system\_seconds} & \texttt{container\_cpu\_system\_seconds} & \texttt{cpu.stat[system\_usec]} & Tgt, D/G \\
-CPU normalization inputs & -- & \texttt{container\_cpu\_usage\_ns}, \texttt{container\_system\_cpu\_usage\_ns}, \texttt{container\_online\_cpus} & \texttt{cpu.stat}, host CPU time, quota & D/G \\
-Current memory & \texttt{container\_metrics\_memory\_current} & \texttt{container\_memory\_current} & \texttt{memory.current} & Tgt, D/G \\
-Peak, limit, and percentage & -- & \texttt{container\_memory\_\{peak,limit,percent\}} & \texttt{memory.peak}, \texttt{memory.max}, derived & D/G \\
-Anonymous and file memory & \texttt{container\_metrics\_memory\_\{anon,file\}} & \texttt{container\_memory\_\{anon,file\}} & \texttt{memory.stat} & Tgt, D/G \\
-Swap & \texttt{container\_metrics\_memory\_swap} & \texttt{container\_memory\_swap} & \texttt{memory.swap.current} & Tgt, D/G \\
-Active/inactive memory & \texttt{container\_metrics\_memory\_\{active/inactive\_anon,active/inactive\_file\}} & \texttt{container\_memory\_\{active/inactive\_anon,active/inactive\_file\}} & \texttt{memory.stat} & Tgt, D/G \\
-Page faults & \texttt{container\_metrics\_memory\_\{pgfault,pgmajfault\}} & \texttt{container\_memory\_\{pgfault,pgmajfault\}} & \texttt{memory.stat} & Tgt, D/G \\
-Block-I/O bytes & \texttt{container\_metrics\_io\_\{read,write\}\_bytes} & \texttt{container\_blk\_\{read,write\}\_bytes} & \texttt{io.stat} & Tgt, D/G \\
-Block-I/O operations & \texttt{container\_metrics\_io\_\{read,write\}\_operations} & \texttt{container\_blk\_\{read,write\}\_ops} & \texttt{io.stat} & Tgt, D/G \\
-Network counters & -- & \texttt{container\_net\_\{rx,tx\}\_\{bytes,packets,dropped,errors\}} & \texttt{/proc/<pid>/net/dev} & D/G \\
-Current tasks & \texttt{container\_metrics\_tasks\_current} & \texttt{container\_pids\_current} & \texttt{pids.current} & Tgt, D/G \\
-\bottomrule
-\end{tabular}%
-}
-\vspace{2pt}
-\begin{minipage}{\textwidth}\footnotesize
-Cgroup v2 does not provide container VMS, RSS, USS, or PSS equivalents; SecBench therefore does not create such container fields. Target-mode values are sums across the selected independent container cgroups. In the D/G AMQP/GUI CSV, the nested dictionaries retain the prefixes \texttt{container\_cpu\_stats\_*}, \texttt{container\_memory\_stats\_*}, \texttt{container\_io\_stats\_*}, \texttt{container\_network\_stats\_*}, and \texttt{container\_pids\_stats\_*} rather than the compact local names.
-\end{minipage}
-\end{table*}
-
-\begin{table*}[htbp]
-\centering
-\caption{Compatible target aggregate metrics, produced in Tgt whenever containers are selected.}
-\label{tab:aggregate_metrics}
-\resizebox{\textwidth}{!}{%
-\begin{tabular}{l l l l}
-\toprule
-\textbf{Metric} & \textbf{Flattened result field} & \textbf{Definition} & \textbf{Modes} \\
-\midrule
-CPU usage percentage & \texttt{aggregated\_metrics\_cpu\_percent} & Process-tree CPU percentage + container-cgroup CPU percentage & Tgt \\
-User CPU time & \texttt{aggregated\_metrics\_user\_seconds} & Process user seconds + cgroup user seconds & Tgt \\
-System CPU time & \texttt{aggregated\_metrics\_system\_seconds} & Process system seconds + cgroup system seconds & Tgt \\
-Application RAM estimate & \texttt{aggregated\_metrics\_memory\_total\_estimate} & Process PSS + cgroup \texttt{memory.current} & Tgt \\
-Swap & \texttt{aggregated\_metrics\_memory\_swap} & Process swap + cgroup \texttt{memory.swap.current} & Tgt \\
-Storage read bytes & \texttt{aggregated\_metrics\_io\_read\_bytes} & Process storage-read bytes + cgroup read bytes & Tgt \\
-Storage write bytes & \texttt{aggregated\_metrics\_io\_write\_bytes} & Process storage-write bytes + cgroup write bytes & Tgt \\
-Current tasks & \texttt{aggregated\_metrics\_tasks\_current} & Process thread count + cgroup \texttt{pids.current} & Tgt \\
-\bottomrule
-\end{tabular}%
-}
-\vspace{2pt}
-\begin{minipage}{\textwidth}\footnotesize
-The application RAM value is an explicit estimate for disjoint host-process and container workloads; it is not labelled RSS, PSS, or VMS. Container-only and process-only values without compatible definitions are not copied into this aggregate dictionary.
-\end{minipage}
-\end{table*}
 
     % \item Sample code snippets analysis (optional).\\
     % \textbf{[TODO: INSERT CNIPPETS HERE OR REMOVE BEFORE FINAL SUBMISSION]}\\\\
@@ -403,11 +321,11 @@ This section demonstrates the practical application of \textit{SecBench} through
     \item Secure Sandboxed Execution of Untrusted Workloads\\
     \label{subsec:ex_sandbox}
     
-    To demonstrate SecBench's support for secure sandboxed execution, we profile an identified Panchan malware sample within a hardened Google gVisor (\texttt{runsc}) sandbox. The sample was selected for its substantial mean CPU utilization, which makes its resource behavior clearly visible in the collected telemetry. To prevent resource starvation, the sandbox is assigned a CPU quota equivalent to four cores and a memory limit of 8GB.
+    To demonstrate SecBench's support for secure sandboxed execution, we profile an identified Panchan malware sample within a hardened Google gVisor (\texttt{runsc}) sandbox. Although SecBench does not currently restrict outbound container networking and the sample retained Internet access, external host- and network-level firewall controls, configured independently of SecBench, prevented communication with other systems on the local network. The sample was selected for its substantial mean CPU utilization, which makes its resource behavior clearly visible in the collected telemetry. To prevent resource starvation, the sandbox is assigned a CPU quota equivalent to four cores and a memory limit of 8\,GB.
 
     The following Python snippet demonstrates the minimal user API required to configure and launch this secure benchmark:
 
-\begin{lstlisting}[language=Python, caption={Configuring and launching a secured gVisor binary benchmark with resource quotas.}, label={lst:gvisor_exec}]
+\begin{lstlisting}[language=Python, caption={Configuring and launching a gVisor-isolated binary benchmark with resource limits.}, label={lst:gvisor_exec}]
 # Initialize the SecBench engine with gVisor and AMQP streaming
 benchmark = SecBench(
 	interval=0.1,
@@ -431,12 +349,12 @@ success, dockerfile, results_directory, logs, _ = \
 	)
 \end{lstlisting}
 
-    During execution, \textit{SecBench} builds and launches the isolated container image and enforces the configured cgroup v2 resource limits. The collected high-frequency telemetry is simultaneously persisted to local disk and transmitted to the AMQP broker. The recorded gVisor run reached its configured 300\,s timeout and was terminated, producing 2,954 outer container-cgroup samples and 2,544 inner process-tree samples. The counts differ because the outer and inner collectors write independent streams. The dashboard displays container CPU utilization and current memory usage alongside process-tree CPU utilization and proportional set size (PSS).
+    During execution, \textit{SecBench} builds and launches the isolated container image and enforces the configured cgroup v2 resource limits. The collected high-frequency telemetry is simultaneously persisted to local disk and transmitted to the AMQP broker. The recorded gVisor run reached its configured 300\,s timeout and was terminated, producing 2,958 outer container-cgroup samples and 2,528 inner process-tree samples. The counts differ because the outer and inner collectors write independent streams. Figure~\ref{fig:gui_dashboard} displays container CPU utilization and current memory usage alongside process-tree CPU utilization and proportional set size (PSS).
 
 \begin{figure}[!h]
         \centering
-        \includegraphics[width=\textwidth]{images/exp_1.png} 
-        \caption{Secure gVisor workload telemetry showing container CPU percentage, process CPU percentage, container current memory, and process PSS.}
+        \includegraphics[width=\textwidth]{images/exp1.png}
+        \caption{Secure gVisor workload telemetry. From top to bottom: inner process-tree CPU percentage, outer container CPU percentage, container current memory, and process PSS. The final drops mark timeout-triggered workload termination.}
         \label{fig:gui_dashboard}
     \end{figure}
 
@@ -469,42 +387,42 @@ bm.benchmark_targets(
 )
 \end{lstlisting}
 
-    Within each iteration, \textit{SecBench} writes host-process values to the existing process fields, sums compatible cgroup values across the three workers under \texttt{container\_metrics}, and writes only compatible cross-domain calculations under \texttt{aggregated\_metrics}. The RAM indicator \texttt{memory\_total\_estimate} adds host-process PSS to the workers' \texttt{memory.current} values; it is explicitly an estimate and is produced only for disjoint workloads. The revised 180\,s rerun produced 1,240 synchronized process, container, and aggregate samples, and every sampled RAM aggregate equalled process PSS plus container \texttt{memory.current}. The dashboard shows process and container CPU, container memory, and the aggregated RAM estimate.
+    Within each iteration, \textit{SecBench} writes host-process values to the existing process fields, sums compatible cgroup values across the three workers under \texttt{container\_metrics}, and writes only compatible cross-domain calculations under \texttt{aggregated\_metrics}. The RAM indicator \texttt{memory\_total\_estimate} adds host-process PSS to the workers' \texttt{memory.current} values; it is explicitly an estimate and is produced only for disjoint workloads. The revised 180\,s rerun produced 1,286 synchronized process, container, and aggregate samples, and every sampled RAM aggregate equalled process PSS plus container \texttt{memory.current} as designed. Figure~\ref{fig:target_monitoring} shows process and container CPU, container memory, and the aggregated RAM estimate.
 
     \begin{figure}[!h]
         \centering
-        \includegraphics[width=\textwidth]{images/exp_2.png} 
-        \caption{Combined-target telemetry showing process and container CPU, container memory, and the aggregated RAM estimate.}
+        \includegraphics[width=\textwidth]{images/exp2.png}
+        \caption{Combined-target telemetry. From top to bottom: worker-container CPU, mostly idle host-orchestrator CPU (PID target), container memory, and the aggregate RAM estimate.}
         \label{fig:target_monitoring}
     \end{figure}
 
     \item Observer Effect Validation\\
     \label{subsec:ex_observer_effect}
     
-    The observer-effect experiment compares SecBench with Netdata and the Prometheus stack on the same four CPU-intensive worker containers. In the SecBench configurations, instance A monitors the workload at either 1.0\,s or 0.1\,s, while an independent SecBench instance B monitors A's complete process tree at 1.0\,s. For Netdata, the agent is explicitly configured with a one-second update interval and only the host \texttt{proc} and \texttt{cgroups} collectors enabled; application-process-group and traffic-control collectors are disabled. Netdata discovers host cgroups automatically, so the saved Netdata dataset is filtered after collection to the four named worker cgroups and the selected host charts. In the Prometheus configuration, Prometheus Server, cAdvisor, and node-exporter monitor the same workers at the tested intervals. Both the Netdata container and the three-container Prometheus stack are monitored by an independent SecBench instance. Thus, the reported overhead for every configuration is measured by the same external instrument. Each configuration uses six independent 120\,s runs, with the first 15\,s excluded before the run-level means are combined.
+    The observer-effect experiment compares SecBench with Netdata and the Prometheus stack on the same four CPU-intensive worker containers. In the SecBench configurations, instance A monitors the workload at either 1.0\,s or 0.1\,s, while an independent SecBench instance B monitors A's complete process tree at 1.0\,s. For Netdata, the agent is explicitly configured with a one-second update interval and only the host \texttt{proc} and \texttt{cgroups} collectors enabled; application-process-group and traffic-control collectors are disabled. Netdata discovers host cgroups automatically, so the saved Netdata dataset is filtered after collection to the four named worker cgroups and the selected host charts. In the Prometheus configuration, the Prometheus stack monitors the same four-container workload and the host at the tested intervals. Both the Netdata container and the three-container Prometheus stack are monitored by an independent SecBench instance. Thus, the reported overhead for every configuration is measured by the same external instrument. Each overhead configuration in Table~\ref{tab:observer_validation} uses six independent 120\,s runs, with the first 15\,s excluded before the run-level means are combined.
 
-    At the 1.0\,s setting, minimally configured Netdata showed slightly lower mean observer CPU than SecBench ($2.67\pm0.44$\% versus $2.84\pm0.22$\%). However, Netdata operates at a minimum one-second chart resolution in the evaluated setup and therefore does not provide the sub-second telemetry achieved by SecBench. At the shorter evaluated intervals, container-only SecBench required $23.93\pm0.19$\% at 0.1\,s, whereas Prometheus required $109.30\pm4.74$\% at 0.3\,s, corresponding to 78.1\% lower observer CPU for SecBench.
+    At 1.0\,s, SecBench showed lower mean observer CPU than minimally configured Netdata ($2.97\pm0.11$\% versus $3.36\pm0.18$\%). Netdata's minimum one-second chart resolution, however, does not provide SecBench's sub-second telemetry. At the shorter evaluated intervals, container-only SecBench required $24.24\pm0.27$\% at 0.1\,s, whereas Prometheus required $105.39\pm3.90$\% at 0.3\,s, corresponding to 77.0\% lower observer CPU for SecBench.
 
     \begin{table}[!h]
         \centering
-        \caption{Mean overhead across six 120\,s runs after a 15\,s warm-up exclusion. All configurations collect global host system metrics. Netdata uses only the \texttt{proc} and \texttt{cgroups} collectors; its exported cgroup data are restricted after collection to the four named workers. Netdata and Prometheus RAM are externally measured cgroup \texttt{memory.current}; SecBench RAM is process-tree RSS, so the SecBench RAM values are not compared with the other engines. The Prometheus Stack comprises Prometheus Server, cAdvisor, and node-exporter containers. CPU may exceed 100\% when more than one logical core is used.}
+        \caption{Observer overhead across six 120\,s runs after a 15\,s warm-up. Netdata and Prometheus overhead is measured from their containers, whereas SecBench overhead is measured from its process tree. CPU may exceed 100\% when multiple logical cores are used. RAM uses cgroup \texttt{memory.current} for Netdata and Prometheus and process-tree RSS for SecBench, and is therefore not cross-tool comparable.}
         \label{tab:observer_validation}
         \resizebox{\textwidth}{!}{%
         \begin{tabular}{lclcc}
             \toprule
             \textbf{Telemetry Engine} & \textbf{Interval} & \textbf{Monitored Workload} & \textbf{Avg CPU} & \textbf{Avg RAM} \\
             \midrule
-            \textit{SecBench} & 1.0\,s & 4 Containers & 2.84\% & 235.91\,MB \\
-            \textit{SecBench} & 0.1\,s & 4 Containers & 23.93\% & 239.71\,MB \\
+            \textit{SecBench} & 1.0\,s & 4 Containers & 2.97\% & 243.87\,MB \\
+            \textit{SecBench} & 0.1\,s & 4 Containers & 24.24\% & 247.56\,MB \\
             \midrule
-            Netdata (minimal profile) & 1.0\,s & 4 Containers & 2.67\% & 80.32\,MB \\
-            Prometheus Stack (3 Cont.) & 1.0\,s & 4 Containers & 31.06\% & 154.70\,MB \\
-            Prometheus Stack (3 Cont.) & 0.3\,s & 4 Containers & 109.30\% & 286.32\,MB \\
+            Netdata (minimal profile) & 1.0\,s & 4 Containers & 3.36\% & 131.18\,MB \\
+            Prometheus Stack (3 Cont.) & 1.0\,s & 4 Containers & 31.17\% & 138.82\,MB \\
+            Prometheus Stack (3 Cont.) & 0.3\,s & 4 Containers & 105.39\% & 294.32\,MB \\
             \midrule
             \multicolumn{5}{l}{\textit{Additional SecBench target-scope runs (not cross-tool comparisons)}} \\
-            \textit{SecBench} & 1.0\,s & 4 Containers, 11 PIDs & 3.50\% & 235.75\,MB \\
-            \textit{SecBench} & 0.1\,s & 4 Containers, 11 PIDs & 27.94\% & 240.32\,MB \\
-            \textit{SecBench} & 0.1\,s & 2 Containers & 17.78\% & 255.81\,MB \\
+            \textit{SecBench} & 1.0\,s & 4 Containers, 11 PIDs & 3.57\% & 243.55\,MB \\
+            \textit{SecBench} & 0.1\,s & 4 Containers, 11 PIDs & 28.18\% & 248.30\,MB \\
+            \textit{SecBench} & 0.1\,s & 2 Containers & 18.45\% & 262.32\,MB \\
             \bottomrule
         \end{tabular}%
         }
@@ -512,40 +430,38 @@ bm.benchmark_targets(
 
     RAM values are retained in Table~\ref{tab:observer_validation} for completeness but are not directly comparable: Netdata and Prometheus use cgroup \texttt{memory.current}, whereas SecBench uses process-tree RSS.
     
-    % RAM values are retained in Table~\ref{tab:observer_validation} for completeness, but use different accounting definitions. Netdata and Prometheus use cgroup \texttt{memory.current} for their complete container stacks, whereas SecBench uses process-tree RSS; they should therefore not be interpreted as a direct three-way RAM ranking.
-
     For sub-second configurations, we measure the achieved interval rather than relying only on the requested setting. Netdata is excluded from this validation because it was configured and evaluated at a one-second update interval. SecBench reads its targets directly, and its achieved interval is calculated from consecutive \texttt{sample\_milliseconds} values. Prometheus accepts a sub-second \texttt{scrape\_interval}, but cAdvisor produces container values on a separate housekeeping cycle. A successful scrape therefore does not necessarily contain a fresh container measurement: scrape-control series show completed requests, whereas cAdvisor source timestamps show freshness. For the Prometheus tests, the scrape interval, timeout, and cAdvisor housekeeping interval use the same tested value, with dynamic housekeeping disabled; these independent schedules are nevertheless not synchronized. The 300\,ms configuration was repeated six times; its reported fresh gap is the mean and sample standard deviation of the six run-level medians, and its maximum is the largest gap across those runs. The other sub-second Prometheus intervals are exploratory single runs.
 
-     SecBench's 0.1\,s configuration, across the six runs, produced a mean completed-row spacing of 134.4\,ms for four-container monitoring (138\,ms median; 144\,ms p95).
+     SecBench's 0.1\,s configuration, across the six runs, produced a mean completed-row spacing of 135.1\,ms for four-container monitoring (139\,ms median; 145\,ms p95). Because the configured delay is applied after each collection iteration, the achieved spacing also includes metric collection and any due export work.
 
     \begin{table}[!h]
         \centering
-        \caption{Four-container Prometheus sampling-interval validation. The same interval was applied to scraping, timeout, and cAdvisor housekeeping. The 300\,ms row summarizes six runs; the other rows are exploratory single runs.}
+        \caption{Prometheus-stack sampling-interval validation targeting four containers. The scrape interval, scrape timeout, and cAdvisor housekeeping interval use the listed value. The 300\,ms row summarizes six runs; the others are exploratory single runs.}
         \label{tab:prometheus_interval_validation}
         \resizebox{\textwidth}{!}{%
         \begin{tabular}{lcccc}
             \toprule
             \textbf{Interval} & \textbf{cAdvisor success} & \textbf{Every scrape complete} & \textbf{Median fresh gap} & \textbf{Maximum fresh gap} \\
             \midrule
-            100\,ms & 25.92\% & No & 287\,ms & 4.771\,s \\
-            200\,ms & 99.83\% & No & 299\,ms & 596\,ms \\
-            300\,ms & 100.00\% & Yes & $449.4\pm5.1$\,ms & 899\,ms \\
-            500\,ms & 100.00\% & Yes & 755\,ms & 1.002\,s \\
+            100\,ms & 4.79\% & No & 908\,ms & 12.161\,s \\
+            200\,ms & 99.83\% & No & 303\,ms & 429\,ms \\
+            300\,ms & 100.00\% & Yes & $451.0\pm5.1$\,ms & 864\,ms \\
+            500\,ms & 100.00\% & Yes & 725\,ms & 1.002\,s \\
             \bottomrule
         \end{tabular}%
         }
     \end{table}
 
-    For the Prometheus stack, at 100\,ms, only 25.92\% of cAdvisor scrapes completed. The 300\,ms setting was the first tested configuration to complete every scrape across all six runs, although noisy-neighbour contention may reintroduce cAdvisor failures at this nominal interval; its mean run-level median gap between fresh container measurements was $449.4\pm5.1$\,ms. Thus, setting the Prometheus scrape interval and cAdvisor housekeeping interval to the same value does not make fresh container measurements synchronized to that nominal cadence.
+    For the Prometheus stack, at 100\,ms, only 4.79\% of cAdvisor scrapes completed. The 300\,ms setting was the first tested configuration to complete every scrape across all six runs, although noisy-neighbour contention may reintroduce cAdvisor failures at this nominal interval; its mean run-level median gap between fresh container measurements was $451.0\pm5.1$\,ms. Thus, setting the Prometheus scrape interval and cAdvisor housekeeping interval to the same value does not make fresh container measurements synchronized to that nominal cadence.
     
-    For the same four-container workload, SecBench completed rows at a mean interval of 134.4\,ms and used 78.1\% less observer CPU than the first fully completing Prometheus setting, while providing approximately 3.3 times higher effective sampling frequency. These repeated experiments demonstrate SecBench's substantially greater monitoring efficiency and more direct sampling behavior than the Prometheus stack under the evaluated conditions.
+    For the same four-container workload, SecBench completed rows at a mean interval of 135.1\,ms and used 77.0\% less observer CPU than the first fully completing Prometheus setting, while providing approximately 3.3 times higher effective sampling frequency. These repeated experiments demonstrate SecBench's substantially greater monitoring efficiency and more direct sampling behavior than the Prometheus stack under the evaluated conditions.
 \end{enumerate}
 \vspace{\baselineskip}
 
 
 \item Impact\\
 
-The impact of \textit{SecBench} comes from combining secure workload execution with high-resolution resource monitoring in a single tool. These capabilities have already supported the RAISE research infrastructure and the performance testing of ECO-READY, and they are now being used in ongoing cybersecurity experiments.
+The impact of \textit{SecBench} comes from combining secure workload execution with high-resolution multi-layered resource monitoring in a single tool. These capabilities have already supported the RAISE research infrastructure \cite{raise_suite_2026} and the performance testing of ECO-READY \cite{ecoready_cordis_2026}, and they are now being used in ongoing cybersecurity experiments.
 
 \begin{enumerate}
     \vspace{\baselineskip}
@@ -553,51 +469,59 @@ The impact of \textit{SecBench} comes from combining secure workload execution w
     \item Secure Execution within the RAISE Infrastructure
     \vspace{\baselineskip}
 
-    The development of \textit{SecBench} began within RAISE, a European research infrastructure funded by Horizon Europe (Grant Agreement No. 101058479). RAISE aims to move from ``open data'' to ``data open for processing'' by bringing analytical algorithms directly to distributed datasets rather than requiring researchers to download the data. As part of this infrastructure, we integrated the gVisor-backed execution and profiling capabilities of \textit{SecBench} to support the isolated execution and monitoring of user-submitted scripts. The wider RAISE Suite architecture and its FAIR-by-design, algorithm-to-data approach are described in \cite{raise_suite_2026}.
-
+    The development of \textit{SecBench} began within RAISE, a European research infrastructure funded by Horizon Europe (Grant Agreement No. 101058479). RAISE aims to move from ``open data'' to ``data open for processing'' by bringing analytical algorithms directly to distributed datasets rather than requiring researchers to download the data. As part of this infrastructure, we integrated the gVisor-backed execution and profiling capabilities of \textit{SecBench} to execute and monitor user-submitted scripts in isolation and collect runtime performance metrics. This telemetry supports the subsequent classification of scripts as potentially harmful or benign before they are permitted to execute on the original data within the wider RAISE infrastructure, thereby helping protect its services and computational resources from malicious workloads. The wider RAISE Suite architecture and its FAIR-by-design, algorithm-to-data approach are described in \cite{raise_suite_2026}.
+    
     \vspace{\baselineskip}
 
     \item Ongoing Malware and Benignware Profiling
     \vspace{\baselineskip}
 
-    We also use \textit{SecBench} for the dynamic execution and profiling of malware and benignware. Suspicious binaries can be executed inside isolated \texttt{runsc} sandboxes while the framework records their high-frequency resource behavior. We are currently using this telemetry to construct behavioral datasets and investigate its use in malware classification. This work is still in progress, and no dataset or classifier validation from these experiments has yet been published.
+    We also use \textit{SecBench} for the dynamic execution and profiling of malware and benignware. Suspicious binaries are being executed inside isolated \texttt{runsc} sandboxes while the framework records their high-frequency resource behavior across three layers: host, container, and process. This telemetry will be used for early-stage malware detection in cloud infrastructures and to compare how measurements from different virtualisation layers contribute to detection. This work is still in progress, and no dataset or classifier validation from these experiments has yet been published.
 
     \vspace{\baselineskip}
 
     \item Infrastructure Performance \& Capacity Testing
     \vspace{\baselineskip}
 
-    We used \textit{SecBench} for infrastructure performance testing during our work on ECO-READY, a Horizon Europe project (Grant Agreement No. 101084201) that aims to strengthen the resilience of Europe's food system to climate change \cite{ecoready_cordis_2026}. Together with K6, \textit{SecBench} monitored the platform and its AI assistant across several virtual machines and containers under synthetic load. This allowed us to examine resource use, system capacity, and possible bottlenecks. Unlike its role in RAISE, \textit{SecBench} was used here as an external testing tool and was not integrated into the ECO-READY platform.
-% \vspace{\baselineskip}
-
-%     \item User Workflow Improvement \& Open Science
-%     \vspace{\baselineskip}
-
-%     Beyond these projects, \textit{SecBench} can simplify performance analysis for individual researchers through its straightforward setup and minimal Python API. It stores measurements in structured CSV files with accompanying JSON metadata, so local experiments do not require an external time-series database. When live or remote monitoring is needed, the same measurements can be streamed through AMQP and viewed in the dashboard.
+    We used \textit{SecBench} for infrastructure performance testing during our work on ECO-READY, a Horizon Europe project (Grant Agreement No. 101084201) that aims to strengthen the resilience of Europe's food system to climate change \cite{ecoready_cordis_2026}. During testing, we created synthetic stress and load scenarios that were executed against the infrastructure using \texttt{k6} \cite{grafana_k6}, while \textit{SecBench} monitored the platform and its AI assistant across three virtual machines. Its multi-layer collection captured host-wide telemetry from each virtual machine and target-level telemetry from two containerised Cassandra instances, one Kafka container, and one backend service running directly on a host as a PID target. This allowed us to examine resource use, system capacity, and possible bottlenecks. Unlike its role in RAISE, \textit{SecBench} was used here as an external testing tool and was not integrated into the ECO-READY platform.
+    
 \end{enumerate}
 
 
 \item Conclusions\\
 
-This paper presented \textit{SecBench}, an open-source framework that unifies high-frequency, multi-level resource monitoring, secure sandboxed execution, and real-time visual telemetry into a single cohesive tool. The framework offers four distinct benchmarking modes---command execution, multi-language script execution, existing-target monitoring, and system-wide monitoring enabling researchers and practitioners to address a broad spectrum of performance evaluation scenarios through a minimal Python API.
+This paper presented \textit{SecBench}, an open-source framework that unifies high-frequency, multi-level resource monitoring, secure sandboxed execution, and real-time visual telemetry. Its four modes---command execution, multi-language script execution, existing-target monitoring, and system-wide monitoring---are exposed through a minimal Python API. SecBench can therefore act as a passive monitoring platform or an active benchmark-execution tool with isolation support, combining capabilities typically divided between separate tools.
 
-    \textit{SecBench} distinguishes itself from traditional profiling tools through several core architectural advantages. Primarily, it operates at a sub-second sampling rate with recursive child-process tree aggregation, extending seamlessly into containerized environments. Notably, for container monitoring, the framework reads telemetry directly from the host's \texttt{sysfs cgroup} interface rather than Docker's stats API, while Docker remains responsible for container lifecycle and metadata. This approach bypasses the system call interception overhead inherent in hardened sandboxes like gVisor. Furthermore, \textit{SecBench} employs an outbound-only AMQP push architecture, eliminating the need for inbound port exposure or complex host network configuration. Finally, the integrated web dashboard provides researchers accessible, real-time visualization of the resulting metrics.
+    \textit{SecBench} distinguishes itself from traditional profiling tools through several core architectural advantages. Primarily, it operates at a sub-second sampling rate with recursive child-process tree aggregation, extending seamlessly into containerized environments. Notably, for container monitoring, the framework reads most resource telemetry directly from the host's cgroup\,v2 filesystem rather than Docker's stats API, while Docker remains responsible for container lifecycle and metadata. This approach bypasses the system call interception overhead inherent in hardened sandboxes like gVisor. Furthermore, \textit{SecBench} employs an outbound-only AMQP push architecture, eliminating the need for inbound port exposure or complex host network configuration. Finally, the integrated web dashboard provides researchers with accessible, real-time visualization of the resulting metrics.
 
-    On the evaluated host and four-container workload, SecBench's 0.1\,s configuration achieved 134.4\,ms mean row spacing while consuming $23.93\pm0.19$\% observer CPU. The replicated 0.3\,s Prometheus configuration consumed $109.30\pm4.74$\% CPU, with a mean run-level median fresh-measurement gap of $449.4\pm5.1$\,ms. SecBench therefore used 78.1\% less observer CPU while providing approximately 3.3 times higher effective sampling frequency. Even the combined-target SecBench configuration, which additionally monitored an 11-process host tree, achieved 139.8\,ms mean row spacing at $27.94\pm0.21$\% CPU, using 74.4\% less observer CPU than the Prometheus stack. Across the repeated experiments, SecBench demonstrated resource efficiency, particularly at high sampling rates, and high temporal resolution under the evaluated conditions.
-
-    The practical value of \textit{SecBench} extends beyond the experiments presented in this paper. Its secure-execution functionality has been integrated into RAISE, while its monitoring capabilities have been used to evaluate the ECO-READY platform and its AI assistant. We are also applying the framework in ongoing malware and benignware profiling research. These uses show how the same tool can support secure execution, infrastructure testing, and cybersecurity research.
-
-    For future work, we plan to extend \textit{SecBench} beyond Linux, capture eBPF kernel events, add per-target PID reports and configurable threshold alerts, strengthen Docker execution through network isolation, including local-network restrictions, and support time-series storage. We also envision ML or AI-agent pipelines using high-resolution telemetry to identify and remediate malware anomalies and performance bottlenecks.
-
+    The evaluation in Section 3 showed that SecBench combines high temporal resolution with resource-efficient collection. At one-second sampling, it incurred lower observer CPU than minimally configured Netdata, which did not support SecBench's sub-second monitoring. At higher rates, SecBench produced fresher measurements with substantially lower observer CPU than the Prometheus stack and remained more efficient even when monitoring process trees and containers together.
     
-    % For future work, we plan to extend \textit{SecBench} beyond its current Linux-focused implementation by supporting additional operating systems through their corresponding process and resource-monitoring interfaces. We also plan to capture lower-level kernel events by leveraging eBPF technology, add per-target PID reports and configurable threshold alerts, extend secure Docker execution with configurable network isolation, including restrictions on access to local networks, and integrate dedicated time-series database support for the persistence and querying of large, multi-experiment datasets. Ultimately, we envision incorporating the framework into automated machine learning or AI-agent pipelines, utilizing its high-resolution telemetry for the autonomous identification and remediation of malware anomalies and performance bottlenecks.
+    The framework's practical applicability is demonstrated by its integration into RAISE for secure execution, its use in evaluating the ECO-READY platform and AI assistant, and its ongoing use in malware and benignware profiling. These applications leverage the framework's combined secure-execution and high-frequency, multi-layer monitoring capabilities.
+    
+    The current limitations of \textit{SecBench} mainly concern platform support, network isolation, and workload-dependent overhead. It currently supports only Linux, does not provide configurable safeguards that restrict outbound network access for untrusted container workloads, and its observer overhead varies with the number of monitored targets and the complexity of their process trees.
+
+    For future work, we plan to support additional operating systems and configurable Docker network isolation, capture eBPF kernel events, add per-target PID reports and threshold alerts, and support time-series storage. We also envision ML or AI-agent pipelines using high-resolution telemetry to identify and remediate malware anomalies and performance bottlenecks.
 
 \end{enumerate}
 
-\section*{Acknowledgements}
-\label{}
+\section*{Funding}
 
-We acknowledge the support of the RAISE project, within which the development of \textit{SecBench} began and part of the work presented here was carried out. RAISE is funded by the European Union's Horizon Europe research and innovation programme under Grant Agreement No. 101058479.
+This work was supported by the European Union's Horizon Europe research and innovation programme through the RAISE project under Grant Agreement No. 101058479.
+
+% \section*{CRediT authorship contribution statement}
+
+% Eleftherios Kalaitzidis, Dimosthenis Natsos, and Andreas Symeonidis: Writing -- original draft, Writing -- review and editing, Conceptualization, Methodology, Software, Validation.
+
+% \section*{Declaration of competing interest}
+
+% The authors declare that they have no known competing financial interests or personal relationships that could have appeared to influence the work reported in this paper.
+
+% \section*{Declaration of generative AI and AI-assisted technologies in the manuscript preparation process}
+% During the preparation of this work the authors used ChatGPT (OpenAI) to assist with language editing and manuscript refinement. After using this tool, the authors reviewed and edited the content as needed and take full responsibility for the content of the published article.
+
+% \section*{Data availability}
+
+% The data and scripts used to reproduce the experiments presented in this article are available at [REPOSITORY/DOI].
 
 %% The Appendices part is started with the command \appendix;
 %% appendix sections are then done as normal sections
@@ -608,12 +532,6 @@ We acknowledge the support of the RAISE project, within which the development of
 
 \bibliographystyle{elsarticle-num}
 \bibliography{references}
-
-
-\section*{Current executable software version}
-\label{}
-
-
 
 \end{document}
 \endinput

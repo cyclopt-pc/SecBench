@@ -441,6 +441,177 @@ not produce a statistics JSON because the workload did not complete.
 
 `SecBench` yields structured telemetry outputs.
 
+### Detailed metric reference
+
+The following tables contain the complete metric definitions moved from the
+SoftwareX manuscript. Modes are abbreviated as Cmd (host command), Host
+(host-side script), Tgt (existing PID targets, container targets, or both), Sys
+(system-only), and D/G (script or command executed in Docker or gVisor).
+
+#### System-wide metrics
+
+These values describe the host rather than a selected process or container. An
+asterisk denotes the listed dictionary's flattened subfields.
+
+| Metric group | Flattened result field(s) |
+|---|---|
+| Host CPU time | `sys_cpu_times_{user,nice,system,idle,iowait,irq,softirq,steal,guest,guest_nice}` |
+| Host CPU usage | `sys_cpu_percent` |
+| CPU-state percentages | `sys_cpu_times_percent_*` |
+| CPU statistics | `sys_cpu_stats_{ctx_switches,interrupts,soft_interrupts}` |
+| CPU frequency | `sys_cpu_freq_{current,min,max}` |
+| Host physical memory | `sys_virtual_memory_{total,available,percent,used,free,active,inactive,buffers,cached,shared,slab}` |
+| Host swap | `sys_swap_memory_{total,used,free,percent,sin,sout}` |
+| Global disk I/O | `sys_disk_io_counters_{read/write_count,read/write_bytes,read/write_time}` |
+| Global network I/O | `sys_net_io_counters_{bytes/packets_sent/recv,errin,errout,dropin,dropout}` |
+| System GPU telemetry | `sys_gpu_{gpu/mem_util_percent,mem_used,mem_free,mem_total,power_w,clock_mhz}` |
+
+| Metric group | Source | Modes |
+|---|---|---|
+| Host CPU time | `psutil.cpu_times()` | Cmd, Host, Tgt, Sys, D/G |
+| Host CPU usage | `psutil.cpu_percent()` | Cmd, Host, Tgt, Sys, D/G |
+| CPU-state percentages | `psutil.cpu_times_percent()` | Cmd, Host, Tgt, Sys, D/G |
+| CPU statistics | `psutil.cpu_stats()` | Cmd, Host, Tgt, Sys, D/G |
+| CPU frequency | `psutil.cpu_freq()` | Cmd, Host, Tgt, Sys, D/G |
+| Host physical memory | `psutil.virtual_memory()` | Cmd, Host, Tgt, Sys, D/G |
+| Host swap | `psutil.swap_memory()` | Cmd, Host, Tgt, Sys, D/G |
+| Global disk I/O | `psutil.disk_io_counters()` | Cmd, Host, Tgt, Sys, D/G |
+| Global network I/O | `psutil.net_io_counters()` | Cmd, Host, Tgt, Sys, D/G |
+| System GPU telemetry | NVIDIA NVML | Cmd, Host, Tgt, Sys; GPU only |
+
+#### Process-tree metrics
+
+Values are aggregated across the selected roots and their recursively
+discovered descendants. In D/G execution, these fields describe the sandboxed
+workload processes and remain distinct from the outer container-cgroup
+measurements.
+
+| Metric group | Flattened result field(s) |
+|---|---|
+| Process CPU usage | `cpu_percentages` |
+| Process CPU time | `cpu_times_{user,system,iowait}` |
+| Core memory values | `memory_values_{rss,uss,pss,vms,shared,swap}` |
+| Additional memory values | `memory_values_{text,data}` |
+| Process I/O | `io_values_{read/write_chars,read/write_bytes,read/write_count}` |
+| Context switches | `ctx_switches_{voluntary,involuntary}` |
+| Threads and file descriptors | `num_threads`, `num_fds` |
+| Scheduling data | `nice`, `ionice`, `cpu_num`, `status` |
+| Identity and lifecycle metadata | `gids`, `uids`, `ppid`, `name`, `create_time`, `terminal`, `username` |
+| Process GPU telemetry | `gpu_process_{mem_used,sm_util,mem_util}` |
+
+| Metric group | Source | Modes |
+|---|---|---|
+| Process CPU usage | `psutil.Process.cpu_percent()` | Cmd, Host, Tgt, D/G |
+| Process CPU time | `cpu_times()` | Cmd, Host, Tgt, D/G |
+| Core memory values | `memory_full_info()` | Cmd, Host, Tgt, D/G |
+| Additional memory values | `memory_full_info()` where available | Cmd, Host, Tgt, D/G |
+| Process I/O | `io_counters()` | Cmd, Host, Tgt, D/G |
+| Context switches | `num_ctx_switches()` | Cmd, Host, Tgt, D/G |
+| Threads and file descriptors | `num_threads()`, `num_fds()` | Cmd, Host, Tgt, D/G |
+| Scheduling data | Process scheduler/status APIs | Cmd, Host, Tgt, D/G |
+| Identity and lifecycle metadata | Process metadata APIs | Cmd, Host, Tgt, D/G |
+| Process GPU telemetry | NVIDIA NVML process APIs | Cmd, Host, Tgt; GPU only |
+
+Non-portable process fields are emitted with safe defaults when the host API
+does not expose them. Detailed identity and scheduling fields can be suppressed
+with `exclude_non_aggregated=True`.
+
+#### Container metrics and CSV fields
+
+Tgt records combined values under `container_metrics_*` and each container
+separately under `container_{name}_metrics_*`; D/G records the compact fields
+shown in the local `container_metrics.csv`.
+
+| Metric | Target CSV field |
+|---|---|
+| CPU usage percentage | `container_metrics_cpu_percent` |
+| User CPU time | `container_metrics_user_seconds` |
+| System CPU time | `container_metrics_system_seconds` |
+| CPU normalization inputs | -- |
+| Current memory | `container_metrics_memory_current` |
+| Peak, limit, and percentage | -- |
+| Anonymous and file memory | `container_metrics_memory_{anon,file}` |
+| Swap | `container_metrics_memory_swap` |
+| Active/inactive memory | `container_metrics_memory_{active/inactive_anon,active/inactive_file}` |
+| Page faults | `container_metrics_memory_{pgfault,pgmajfault}` |
+| Block-I/O bytes | `container_metrics_io_{read,write}_bytes` |
+| Block-I/O operations | `container_metrics_io_{read,write}_operations` |
+| Network counters | `container_metrics_network_{rx,tx}_{bytes,packets,dropped,errors}` |
+| Current tasks | `container_metrics_tasks_current` |
+
+| Metric | D/G local CSV field |
+|---|---|
+| CPU usage percentage | `container_cpu_percent` |
+| User CPU time | `container_cpu_user_seconds` |
+| System CPU time | `container_cpu_system_seconds` |
+| CPU normalization inputs | `container_cpu_usage_ns`, `container_system_cpu_usage_ns`, `container_online_cpus` |
+| Current memory | `container_memory_current` |
+| Peak, limit, and percentage | `container_memory_{peak,limit,percent}` |
+| Anonymous and file memory | `container_memory_{anon,file}` |
+| Swap | `container_memory_swap` |
+| Active/inactive memory | `container_memory_{active/inactive_anon,active/inactive_file}` |
+| Page faults | `container_memory_{pgfault,pgmajfault}` |
+| Block-I/O bytes | `container_blk_{read,write}_bytes` |
+| Block-I/O operations | `container_blk_{read,write}_ops` |
+| Network counters | `container_net_{rx,tx}_{bytes,packets,dropped,errors}` |
+| Current tasks | `container_pids_current` |
+
+| Metric | Source | Modes |
+|---|---|---|
+| CPU usage percentage | `cpu.stat` and `/proc/stat` deltas | Tgt, D/G |
+| User CPU time | `cpu.stat[user_usec]` | Tgt, D/G |
+| System CPU time | `cpu.stat[system_usec]` | Tgt, D/G |
+| CPU normalization inputs | `cpu.stat`, host CPU time, quota | D/G |
+| Current memory | `memory.current` | Tgt, D/G |
+| Peak, limit, and percentage | `memory.peak`, `memory.max`, derived | D/G |
+| Anonymous and file memory | `memory.stat` | Tgt, D/G |
+| Swap | `memory.swap.current` | Tgt, D/G |
+| Active/inactive memory | `memory.stat` | Tgt, D/G |
+| Page faults | `memory.stat` | Tgt, D/G |
+| Block-I/O bytes | `io.stat` | Tgt, D/G |
+| Block-I/O operations | `io.stat` | Tgt, D/G |
+| Network counters | `/proc/<pid>/net/dev` | Tgt, D/G |
+| Current tasks | `pids.current` | Tgt, D/G |
+
+Cgroup v2 does not provide container VMS, RSS, USS, or PSS equivalents;
+SecBench therefore does not create such container fields. Target-mode values
+are sums across the selected independent containers. In the D/G AMQP/GUI CSV,
+the nested dictionaries retain the prefixes `container_cpu_stats_*`,
+`container_memory_stats_*`, `container_io_stats_*`,
+`container_network_stats_*`, and `container_pids_stats_*` rather than the
+compact local names.
+
+#### Compatible target aggregate metrics
+
+These metrics are produced in Tgt whenever containers are selected.
+
+| Metric | Flattened result field |
+|---|---|
+| CPU usage percentage | `aggregated_metrics_cpu_percent` |
+| User CPU time | `aggregated_metrics_user_seconds` |
+| System CPU time | `aggregated_metrics_system_seconds` |
+| Application RAM estimate | `aggregated_metrics_memory_total_estimate` |
+| Swap | `aggregated_metrics_memory_swap` |
+| Storage read bytes | `aggregated_metrics_io_read_bytes` |
+| Storage write bytes | `aggregated_metrics_io_write_bytes` |
+| Current tasks | `aggregated_metrics_tasks_current` |
+
+| Metric | Definition | Modes |
+|---|---|---|
+| CPU usage percentage | Process-tree CPU percentage + container-cgroup CPU percentage | Tgt |
+| User CPU time | Process user seconds + cgroup user seconds | Tgt |
+| System CPU time | Process system seconds + cgroup system seconds | Tgt |
+| Application RAM estimate | Process PSS + cgroup `memory.current` | Tgt |
+| Swap | Process swap + cgroup `memory.swap.current` | Tgt |
+| Storage read bytes | Process storage-read bytes + cgroup read bytes | Tgt |
+| Storage write bytes | Process storage-write bytes + cgroup write bytes | Tgt |
+| Current tasks | Process thread count + cgroup `pids.current` | Tgt |
+
+The application RAM value is an explicit estimate for disjoint host-process
+and container workloads; it is not labelled RSS, PSS, or VMS. Container-only
+and process-only values without compatible definitions are not copied into
+this aggregate dictionary.
+
 ### CSV telemetry
 
 When `save_to_file=True`, command, target, and system monitoring write
@@ -467,18 +638,6 @@ mistaken for zero usage. Every per-container group also contains the exact
 `container_id` and `container_name`; the safe name in the column prefix replaces
 punctuation with underscores, and a short ID is added if two names normalize to
 the same prefix.
-
-The target-monitoring and secure-container names follow cgroup v2 directly:
-
-| Result field | Source and meaning |
-|---|---|
-| `container_metrics_available_containers` | Number of selected containers whose complete cgroup sample succeeded in this iteration |
-| `container_metrics_user_seconds` / `container_cpu_user_seconds` | `cpu.stat[user_usec]`, cumulative container user CPU time in seconds |
-| `container_metrics_system_seconds` / `container_cpu_system_seconds` | `cpu.stat[system_usec]`, cumulative container system CPU time in seconds |
-| `container_metrics_memory_current` | `memory.current`, memory currently charged to the selected cgroups |
-| `container_metrics_memory_anon` | `memory.stat[anon]`, anonymous memory |
-| `container_metrics_memory_file` | `memory.stat[file]`, filesystem-backed/file-cache memory |
-| `container_metrics_memory_swap` | `memory.swap.current`, current swap usage |
 
 ### Container availability event file
 
@@ -564,25 +723,26 @@ set `streaming_mode=False` in the selected example script.
 
 1. **Secure Sandboxed Execution (Example 1):**
    ```bash
-   cd example_1
+   cd experiments/example_1
    python3 run_experiment.py
    ```
 
 2. **Combined PID-Plus-Container Target Monitoring (Example 2):**
    ```bash
-   cd example_2
+   cd experiments/example_2
    python3 run_experiment.py
    ```
 
-3. **Observer Effect Validation (Table 5 & Prometheus Comparison):**
+3. **Observer Effect Validation (Table 4 & Prometheus Comparison):**
    ```bash
-   cd observer_effect_validation
+   cd experiments/observer_effect+tool_comparison/observer_effect_validation
    python3 run_replicates.py
    python3 calculate_stats.py
    ```
 
    The replicate runner creates the complete six-run canonical dataset. See
-   `observer_effect_validation/README.md` for A/B roles, validation, and the
+   `experiments/observer_effect+tool_comparison/observer_effect_validation/README.md`
+   for A/B roles, validation, and the
    legacy exploratory scripts that must not feed the manuscript.
 
 ## License

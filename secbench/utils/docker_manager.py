@@ -56,6 +56,45 @@ class CgroupTelemetryError(RuntimeError):
     """Raised when the host cannot provide the cgroup-v2 telemetry a mode promises."""
 
 
+NETWORK_COUNTER_FIELDS = (
+    "rx_bytes", "tx_bytes", "rx_packets", "tx_packets",
+    "rx_dropped", "tx_dropped", "rx_errors", "tx_errors",
+)
+
+
+def read_container_network_stats(pid):
+    """Return interface counters from the network namespace of a container PID."""
+    result = {}
+    if not pid or pid <= 0:
+        return result
+    try:
+        with open(f"/proc/{pid}/net/dev", encoding="utf-8") as net_file:
+            for line in net_file:
+                line = line.strip()
+                if ":" not in line:
+                    continue
+                interface, values = line.split(":", 1)
+                interface = interface.strip()
+                if interface == "lo":
+                    continue
+                columns = values.split()
+                if len(columns) < 12:
+                    continue
+                result[interface] = {
+                    "rx_bytes": int(columns[0]),
+                    "rx_packets": int(columns[1]),
+                    "rx_errors": int(columns[2]),
+                    "rx_dropped": int(columns[3]),
+                    "tx_bytes": int(columns[8]),
+                    "tx_packets": int(columns[9]),
+                    "tx_errors": int(columns[10]),
+                    "tx_dropped": int(columns[11]),
+                }
+    except (OSError, ValueError):
+        pass
+    return result
+
+
 def save_csv(metrics, path, append=False, start_idx=0):
     """Save the metrics dict to a flat CSV file (one row per sample). Supports light incremental append mode."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -630,33 +669,6 @@ class DockerManager:
                 pass
             return rb, wb, ro, wo
 
-        def read_net_stats():
-            result = {}
-            if not pid or pid <= 0:
-                return result
-            try:
-                with open(f"/proc/{pid}/net/dev") as f:
-                    for line in f:
-                        line = line.strip()
-                        if ":" not in line:
-                            continue
-                        iface, rest = line.split(":", 1)
-                        iface = iface.strip()
-                        if iface == "lo":
-                            continue
-                        cols = rest.split()
-                        if len(cols) < 12:
-                            continue
-                        result[iface] = {
-                            "rx_bytes": int(cols[0]), "rx_packets": int(cols[1]),
-                            "rx_errors": int(cols[2]), "rx_dropped": int(cols[3]),
-                            "tx_bytes": int(cols[8]), "tx_packets": int(cols[9]),
-                            "tx_errors": int(cols[10]), "tx_dropped": int(cols[11]),
-                        }
-            except Exception:
-                pass
-            return result
-
         metrics = self._init_container_metrics()
         metrics["metadata"]["collector_health"] = collector_health
 
@@ -708,7 +720,7 @@ class DockerManager:
                 mem_pct = (mem["current"] / mem["limit"] * 100.0) if mem["limit"] > 0 else 0.0
 
                 blk_rb, blk_wb, blk_ro, blk_wo = read_blkio_stats()
-                net = read_net_stats()
+                net = read_container_network_stats(pid)
                 pids_current = _read_int(f"{cgroup_path}/pids.current") if cgroup_path else 0
 
                 metrics["timestamps_s"].append(timestamp_s)
@@ -819,11 +831,11 @@ class DockerManager:
 
     def sample_container_tick(self, container, prev_state=None):
         """
-        Perform one cgroup-v2 sample tick for a container.
+        Perform one synchronized resource sample tick for a container.
 
-        Returned names describe the cgroup values directly. The caller stores them
-        under the ``container_metrics`` result field, so an additional
-        ``container_`` prefix is unnecessary here.
+        CPU, memory, I/O, and task values come from cgroup v2; network counters
+        come from the container process's network-namespace view in procfs.
+        The caller stores the returned names under ``container_metrics``.
         """
         if prev_state is None:
             prev_state = {}
@@ -961,6 +973,18 @@ class DockerManager:
         except (OSError, ValueError) as error:
             telemetry_error("pids.current", error)
 
+        # 5. Read counters from the container's network namespace.
+        network_stats = read_container_network_stats(
+            collector_health.get("container_pid", 0)
+        )
+        network_totals = {
+            f"network_{field}": sum(
+                interface_stats.get(field, 0)
+                for interface_stats in network_stats.values()
+            )
+            for field in NETWORK_COUNTER_FIELDS
+        }
+
         new_state = {
             "cgroup_path": cgroup_path,
             "collector_health": collector_health,
@@ -989,6 +1013,7 @@ class DockerManager:
             "io_write_operations": tot_write_ops,
             "tasks_current": tasks_current,
         }
+        tick_metrics.update(network_totals)
 
         return tick_metrics, new_state
 

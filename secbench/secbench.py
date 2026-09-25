@@ -97,6 +97,14 @@ class SecBench(DockerManager):
         "io_read_operations",
         "io_write_operations",
         "tasks_current",
+        "network_rx_bytes",
+        "network_tx_bytes",
+        "network_rx_packets",
+        "network_tx_packets",
+        "network_rx_dropped",
+        "network_tx_dropped",
+        "network_rx_errors",
+        "network_tx_errors",
     )
 
     def __init__(self, interval=0.1, cwd='.', ishost=True, execution_environment='host',
@@ -1458,9 +1466,7 @@ class SecBench(DockerManager):
                 cpu_time_data = {'user': 0, 'system': 0, 'iowait': 0}
                 memory_data = {
                     'rss': 0, 'uss': 0, 'vms': 0, 'shared': 0, 'text': 0,
-                    'lib': 0, 'data': 0, 'dirty': 0, 'pss': 0, 'swap': 0,
-                    'active_anon': 0, 'inactive_anon': 0, 'active_file': 0,
-                    'inactive_file': 0, 'pgfault': 0, 'pgmajfault': 0
+                    'data': 0, 'pss': 0, 'swap': 0
                 }
                 io_data = {
                     'read_chars': 0, 'write_chars': 0, 'read_bytes': 0,
@@ -1623,9 +1629,17 @@ class SecBench(DockerManager):
                         "io_read_operations": 0,
                         "io_write_operations": 0,
                         "tasks_current": 0,
+                        "network_rx_bytes": 0,
+                        "network_tx_bytes": 0,
+                        "network_rx_packets": 0,
+                        "network_tx_packets": 0,
+                        "network_rx_dropped": 0,
+                        "network_tx_dropped": 0,
+                        "network_rx_errors": 0,
+                        "network_tx_errors": 0,
                     }
 
-                # Keep cgroup values separate from the existing process accumulators.
+                # Keep container values separate from the process accumulators.
                 for descriptor in individual_containers:
                     c_obj = descriptor["container"]
                     c_name = getattr(c_obj, "id", getattr(c_obj, "name", "container"))

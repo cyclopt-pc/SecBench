@@ -4,8 +4,9 @@ import sys
 import subprocess
 from pathlib import Path
 
-# Add package root to sys.path
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+# Add the package root to sys.path.
+repository_root = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(repository_root))
 
 @pytest.fixture
 def secbench_env(tmp_path):

@@ -58,6 +58,14 @@ def _container_tick(cpu_percent=5.0, memory_current=100):
         "io_read_operations": 1,
         "io_write_operations": 2,
         "tasks_current": 3,
+        "network_rx_bytes": 1000,
+        "network_tx_bytes": 2000,
+        "network_rx_packets": 10,
+        "network_tx_packets": 20,
+        "network_rx_dropped": 1,
+        "network_tx_dropped": 2,
+        "network_rx_errors": 3,
+        "network_tx_errors": 4,
     }
 
 
@@ -172,6 +180,13 @@ def test_container_tick_uses_cgroup_names_and_direct_swap(tmp_path, monkeypatch)
         f"{cgroup_path}/memory.swap.current": "25\n",
         f"{cgroup_path}/io.stat": "8:0 rbytes=1000 wbytes=2000 rios=3 wios=4\n",
         f"{cgroup_path}/pids.current": "7\n",
+        "/proc/123/net/dev": (
+            "Inter-| Receive | Transmit\n"
+            " face |bytes packets errs drop fifo frame compressed multicast|"
+            "bytes packets errs drop fifo colls carrier compressed\n"
+            " lo: 5 1 0 0 0 0 0 0 5 1 0 0 0 0 0 0\n"
+            " eth0: 100 2 3 4 0 0 0 0 200 5 6 7 0 0 0 0\n"
+        ),
     }
 
     def fake_open(path, *args, **kwargs):
@@ -185,7 +200,7 @@ def test_container_tick_uses_cgroup_names_and_direct_swap(tmp_path, monkeypatch)
     )
     container = SimpleNamespace(
         id="abc",
-        attrs={"HostConfig": {"NanoCpus": 0}},
+        attrs={"State": {"Pid": 123}, "HostConfig": {"NanoCpus": 0}},
     )
 
     metrics, _ = benchmark.sample_container_tick(
@@ -200,6 +215,14 @@ def test_container_tick_uses_cgroup_names_and_direct_swap(tmp_path, monkeypatch)
     assert metrics["tasks_current"] == 7
     assert metrics["io_read_bytes"] == 1000
     assert metrics["io_write_operations"] == 4
+    assert metrics["network_rx_bytes"] == 100
+    assert metrics["network_tx_bytes"] == 200
+    assert metrics["network_rx_packets"] == 2
+    assert metrics["network_tx_packets"] == 5
+    assert metrics["network_rx_dropped"] == 4
+    assert metrics["network_tx_dropped"] == 7
+    assert metrics["network_rx_errors"] == 3
+    assert metrics["network_tx_errors"] == 6
     assert "memory_vms" not in metrics
     assert "memory_rss" not in metrics
     assert "memory_cache" not in metrics
@@ -221,6 +244,7 @@ def test_container_tick_resolves_rootless_cgroup_from_container_pid(tmp_path, mo
         f"{cgroup_path}/memory.swap.current": "0\n",
         f"{cgroup_path}/io.stat": "8:0 rbytes=0 wbytes=0 rios=0 wios=0\n",
         f"{cgroup_path}/pids.current": "1\n",
+        "/proc/321/net/dev": "",
     }
 
     monkeypatch.setattr("builtins.open", lambda path, *args, **kwargs: StringIO(files[path]))
@@ -302,6 +326,7 @@ def test_target_collection_counts_only_successful_containers(tmp_path, monkeypat
     sample_result = benchmark.shared_process_dict["container_metrics"][0]
     assert sample_result["available_containers"] == 1
     assert sample_result["memory_current"] == 100
+    assert sample_result["network_rx_bytes"] == 1000
     assert benchmark.shared_process_dict["container_available_metrics"][0] == {
         "container_id": "available",
         "container_name": "available",
@@ -345,6 +370,7 @@ def test_target_collection_keeps_initialized_zeroes_when_all_are_unavailable(
     assert sample_result["available_containers"] == 0
     assert sample_result["cpu_percent"] == 0.0
     assert sample_result["memory_current"] == 0
+    assert sample_result["network_rx_bytes"] == 0
     assert failures == ["one", "two"]
 
 
