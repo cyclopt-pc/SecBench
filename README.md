@@ -242,7 +242,7 @@ host command execution rather than being run implicitly on the host.
 ```python
 from secbench import SecBench
 
-bm = SecBench(interval=0.1, cwd="example_1/app")
+bm = SecBench(interval=0.1, cwd="workload")
 results = bm.benchmark_script(
     language="python",
     main_script="main.py",
@@ -257,12 +257,12 @@ from secbench import SecBench
 
 bm = SecBench(
     interval=0.1,
-    cwd="example_1/app",
+    cwd="workload",
     execution_environment="docker-gvisor",
     root_folder_path=".",
 )
 run_success, dockerfile_path, results_folder_path, container_logs, container_metrics = bm.benchmark_script(
-    analysis_id="exp-1",
+    analysis_id="secure-script-1",
     language="python",
     language_version="3.9-slim",
     main_script="main.py",
@@ -354,7 +354,7 @@ and `paused`; a temporary Docker communication failure is recorded as
 same container ID can resolve its new cgroup after recovery. Its first recovered
 CPU percentage is zero while a new counter baseline is established; the other
 successfully read values are still reported. A removed, `removing`, or `dead`
-target cannot recover with the same identity, so the experiment stops with
+target cannot recover with the same identity, so the monitoring session stops with
 `exit_status=-1`, `terminated=False`, and an `err_out` value that identifies the
 container and reason.
 
@@ -443,8 +443,8 @@ not produce a statistics JSON because the workload did not complete.
 
 ### Detailed metric reference
 
-The following tables contain the complete metric definitions moved from the
-SoftwareX manuscript. Modes are abbreviated as Cmd (host command), Host
+The following tables contain the complete metric definitions. Modes are
+abbreviated as Cmd (host command), Host
 (host-side script), Tgt (existing PID targets, container targets, or both), Sys
 (system-only), and D/G (script or command executed in Docker or gVisor).
 
@@ -674,7 +674,7 @@ per queue as `monitoring_gui/results/<queue_name>.csv`. These GUI files are
 consumer-side copies and are separate from SecBench's local CSV files.
 SecBench owns each `secbench-<analysis_id>` queue and refreshes its expiration
 lease whenever it publishes a metrics batch. The GUI opens queues passively, so
-it reports an error instead of creating a missing experiment queue. Legacy
+it reports an error instead of creating a missing run queue. Legacy
 queues previously configured through `QUEUE_NAME` are not deleted
 automatically.
 
@@ -708,53 +708,19 @@ No `result-<analysis_id>.json` file is produced.
    python3 run_gui.py
    ```
 4. Access the reactive visual dashboard in your browser at `http://localhost:8050`.
-5. Select the `secbench-<analysis_id>` queue after that experiment has created
+5. Select the `secbench-<analysis_id>` queue after the SecBench run has created
    it. The GUI does not create queues itself.
 
 ---
 
-## Reproducing the Paper Examples
-
-To reproduce the examples presented in the SoftwareX manuscript, navigate to the respective example directories and execute the relevant scripts:
-
-The two example scripts enable live streaming and therefore require the
-documented AMQP configuration. For local-file-only reproduction without AMQP,
-set `streaming_mode=False` in the selected example script.
-
-1. **Secure Sandboxed Execution (Example 1):**
-   ```bash
-   cd experiments/example_1
-   python3 run_experiment.py
-   ```
-
-2. **Combined PID-Plus-Container Target Monitoring (Example 2):**
-   ```bash
-   cd experiments/example_2
-   python3 run_experiment.py
-   ```
-
-3. **Observer Effect Validation (Table 4 & Prometheus Comparison):**
-   ```bash
-   cd experiments/observer_effect+tool_comparison/observer_effect_validation
-   python3 run_replicates.py
-   python3 calculate_stats.py
-   ```
-
-   The replicate runner creates the complete six-run canonical dataset. See
-   `experiments/observer_effect+tool_comparison/observer_effect_validation/README.md`
-   for A/B roles, validation, and the
-   legacy exploratory scripts that must not feed the manuscript.
-
 ## License
 
 SecBench is distributed under the GNU General Public License v3.0 only
-(`GPL-3.0-only`). The full license text is in the SoftwareX-compatible
-[Licence.txt](Licence.txt) file.
+(`GPL-3.0-only`). See [Licence.txt](Licence.txt) for the full licence text.
 
 ## Citation
 
 Until an immutable release or DOI is created, cite the exact commit used for
 your work and include the project name, version, and repository URL. A
 machine-readable [CITATION.cff](CITATION.cff) file is included for citation
-tools. The final research release should be tagged before manuscript
-submission.
+tools.

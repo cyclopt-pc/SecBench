@@ -216,6 +216,3 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
-
-# Generated Prometheus datasets
-test_prometheus/**/prometheus_samples.csv
