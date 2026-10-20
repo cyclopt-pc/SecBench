@@ -1,8 +1,9 @@
 """Shared pytest fixtures for SecBench test suite."""
-import pytest
-import sys
-import subprocess
 from pathlib import Path
+import subprocess
+import sys
+
+import pytest
 
 # Add the package root to sys.path.
 repository_root = Path(__file__).resolve().parent.parent

@@ -7,7 +7,8 @@ package_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if package_dir not in sys.path:
     sys.path.insert(0, package_dir)
 
-from monitoring_gui.app import app
+# Direct script execution requires the package path setup above before this import.
+from monitoring_gui.app import app  # pylint: disable=wrong-import-position
 
 
 def find_free_port(start_port: int = 8050, max_attempts: int = 10) -> int:
@@ -26,4 +27,4 @@ if __name__ == "__main__":
     print("Starting Machine Real-Time Telemetry & Monitoring GUI...")
     print(f"Access the interface in your browser at: http://127.0.0.1:{port}")
     print("=" * 60)
-    app.run(host="0.0.0.0", port=port, debug=True)
+    app.run(host="0.0.0.0", port=port, debug=False)

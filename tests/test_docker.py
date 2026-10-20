@@ -2,22 +2,23 @@
 # configuration and validation.
 # pylint: disable=protected-access
 
-import pytest
-import sys
-import os
-import time
 import csv
-import json
 import importlib
-import subprocess
-import shutil
-import threading
-import docker
+import json
+import os
 from pathlib import Path
+import shutil
+import subprocess
+import sys
+import threading
+import time
 
+import docker
+import pytest
+
+from conftest import is_docker_available, is_gvisor_available
 from secbench.secbench import SecBench
 from secbench.utils.docker_manager import DockerManager
-from conftest import is_docker_available, is_gvisor_available
 
 
 class TestSecureDockerfileVersions:
@@ -397,9 +398,9 @@ class TestDockerOperations:
         test_dir.mkdir(exist_ok=True)
         results_dir = test_dir / "results"
         results_dir.mkdir(exist_ok=True)
-        
+
         yield {"test_dir": test_dir, "results_dir": results_dir, "workspace_root": workspace_root}
-        
+
         if test_dir.exists():
             shutil.rmtree(test_dir)
 
@@ -421,7 +422,7 @@ class TestDockerOperations:
     ):
         test_dir = docker_test_env["test_dir"]
         workspace_root = docker_test_env["workspace_root"]
-        
+
         bm = SecBench(
             interval=0.1,
             cwd=str(test_dir),
@@ -432,11 +433,11 @@ class TestDockerOperations:
             cpu_limit=1,
             mem_limit="1g"
         )
-        
+
         # Copy the test workloads relative to test_dir
         shutil.copy(workloads_dir / "cpu_intensive.py", test_dir / "cpu_intensive.py")
         shutil.copy(workloads_dir / "requirements.txt", test_dir / "requirements.txt")
-        
+
         runtime_name = execution_environment.replace("-", "_")
         analysis_id = f"test_script_{runtime_name}_{int(time.time())}"
         (
@@ -449,7 +450,7 @@ class TestDockerOperations:
             main_script="cpu_intensive.py",
             requirements_file="requirements.txt"
         )
-        
+
         assert run_success is True
         assert dockerfile_path is not None
         assert results_folder_path is not None
@@ -477,7 +478,7 @@ class TestDockerOperations:
         assert rows[0]["container_cpu_user_seconds"] != ""
         assert rows[0]["container_cpu_system_seconds"] != ""
         assert rows[0]["container_memory_current"] != ""
-        
+
         success, stats, meta = bm.load_docker_results(results_folder_path, analysis_id)
         assert success is True
         assert "RESULT:" in meta["std_out"]
@@ -610,10 +611,10 @@ class TestDockerOperations:
 
         try:
             bm = SecBench(interval=0.1, save_to_file=False, cwd=str(test_dir))
-            
+
             # Spawn a host background process
             proc = subprocess.Popen([sys.executable, str(workloads_dir / "cpu_intensive.py")])
-            
+
             try:
                 results = bm.benchmark_targets(pids=[proc.pid], containers=[container])
                 assert results is not None

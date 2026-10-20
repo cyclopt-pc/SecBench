@@ -1,13 +1,14 @@
+import base64
 import csv
 import json
 import os
-import time
 import threading
-import urllib.request
-import urllib.parse
-import base64
-import pika
+import time
 from typing import Dict, Any, List, Optional, Union
+import urllib.parse
+import urllib.request
+
+import pika
 
 
 def check_queue_exists_amqp(amqp_url: str, candidate_queues: List[str]) -> List[Dict[str, Any]]:

@@ -4,6 +4,7 @@ import time
 from typing import List, Dict, Any
 
 from dash import Dash, dcc, html, Input, Output, State, ALL, MATCH, ctx, no_update
+from dotenv import load_dotenv
 import plotly.graph_objects as go
 
 from .consumer import consumer_manager, fetch_rabbitmq_queues
@@ -20,8 +21,6 @@ from .layouts import (
     GRAPH_CONFIG, make_header, make_consumer_panel, make_menu_view, make_plots_view,
     make_card_style, build_figure, make_app_style
 )
-
-from dotenv import load_dotenv
 
 # ── Load Configuration Defaults & Environment Variables ────────────────────
 GUI_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -67,9 +66,9 @@ app.layout = html.Div(id="app-shell", style=make_app_style(), children=[
     dcc.Interval(id="live-interval", interval=REFRESH_INTERVAL, n_intervals=0),
     dcc.Store(id="active-view-store", data="menu"),
     dcc.Store(id="selected-metrics-store", data=[]),
-    
+
     make_header(),
-    
+
     html.Div(style={"maxWidth": "1400px", "margin": "0 auto", "padding": "0 20px"}, children=[
         make_consumer_panel(DEFAULT_AMQP_URL, DEFAULT_QUEUE, DEFAULT_CPUS),
         make_menu_view(csv_files, initial_csv),

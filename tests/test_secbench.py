@@ -2,23 +2,27 @@
 # lifecycle, and output handling.
 # pylint: disable=protected-access
 
-import pytest
-import sys
-import os
-import time
 import csv
-import json
 import importlib
+import json
+import os
 import subprocess
+import sys
+import time
 from types import SimpleNamespace
-import psutil
-import numpy as np
-import matplotlib
-matplotlib.use('Agg')
-import matplotlib.pyplot as plt
 
-from secbench.secbench import SecBench
-from monitoring_gui.consumer import consumer_manager
+import matplotlib
+import numpy as np
+import psutil
+import pytest
+
+# Select the headless backend before pyplot or SecBench imports initialize it.
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt  # pylint: disable=wrong-import-position
+
+# Keep project imports after backend setup because SecBench also imports pyplot.
+from monitoring_gui.consumer import consumer_manager  # pylint: disable=wrong-import-position
+from secbench.secbench import SecBench  # pylint: disable=wrong-import-position
 
 class TestInitialization:
     def test_host_only_construction_does_not_connect_to_docker(self, secbench_env, monkeypatch):
@@ -196,13 +200,13 @@ class TestBenchmarkCommand:
         tmp_path = secbench_env["tmp_path"]
         bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
         script_path = workloads_dir / "cpu_intensive.py"
-        
+
         results = bm.benchmark_command(f"{sys.executable} {script_path}")
         assert results is not None
         assert results["exit_status"] == 0
         assert results["terminated"] is False
         assert "RESULT:" in results["std_out"]
-        
+
         stats = bm.get_statistics_basic()
         assert stats["numericals"]["cpu_avg"] >= 0
         assert stats["numericals"]["memory_max_rss_mb"] > 0
@@ -212,7 +216,7 @@ class TestBenchmarkCommand:
         tmp_path = secbench_env["tmp_path"]
         bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
         script_path = workloads_dir / "multiprocess_workers.py"
-        
+
         results = bm.benchmark_command(f"{sys.executable} {script_path}")
         assert results is not None
         assert results["exit_status"] == 0
@@ -226,7 +230,7 @@ class TestBenchmarkCommand:
             process_warning_timeout=1, cwd=str(tmp_path)
         )
         script_path = workloads_dir / "wait_forever.py"
-        
+
         results = bm.benchmark_command(f"{sys.executable} {script_path}")
         assert results["exit_status"] == -1
         assert results["terminated"] is True
@@ -287,7 +291,7 @@ class TestBenchmarkCommand:
         tmp_path = secbench_env["tmp_path"]
         bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
         script_path = workloads_dir / "env_echo.py"
-        
+
         results = bm.benchmark_command(
             f"{sys.executable} {script_path}",
             env_vars={"MY_VAR": "test_hello", "MY_NUM": "42"}
@@ -303,7 +307,7 @@ class TestBenchmarkScript:
         bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
         script_path = workloads_dir / "cpu_intensive.py"
         req_path = workloads_dir / "requirements.txt"
-        
+
         results = bm.benchmark_script("python", str(script_path), str(req_path))
         assert results is not None
         assert results["exit_status"] == 0
@@ -313,7 +317,7 @@ class TestBenchmarkScript:
         tmp_path = secbench_env["tmp_path"]
         bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
         req_path = workloads_dir / "requirements.txt"
-        
+
         results = bm.benchmark_script("python", "nonexistent_script.py", str(req_path))
         assert results["exit_status"] != 0
 
@@ -417,7 +421,7 @@ class TestBenchmarkTargets:
         tmp_path = secbench_env["tmp_path"]
         bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
         script_path = workloads_dir / "cpu_intensive.py"
-        
+
         # Start command in background
         proc = subprocess.Popen([sys.executable, str(script_path)])
         try:
@@ -439,7 +443,7 @@ class TestBenchmarkTargets:
         tmp_path = secbench_env["tmp_path"]
         bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
         script_path = workloads_dir / "cpu_intensive.py"
-        
+
         proc = subprocess.Popen([sys.executable, str(script_path)])
         try:
             with pytest.raises(ValueError, match="999999"):
@@ -452,7 +456,7 @@ class TestBenchmarkTargets:
         tmp_path = secbench_env["tmp_path"]
         bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
         script_path = workloads_dir / "cpu_intensive.py"
-        
+
         proc1 = subprocess.Popen([sys.executable, str(script_path)])
         proc2 = subprocess.Popen([sys.executable, str(script_path)])
         try:
@@ -512,11 +516,11 @@ class TestBenchmarkSystem:
     def test_system_monitoring_ctrl_c(self, secbench_env, monkeypatch):
         tmp_path = secbench_env["tmp_path"]
         bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
-        
+
         def mock_sleep(secs):
             raise KeyboardInterrupt()
         monkeypatch.setattr(time, "sleep", mock_sleep)
-        
+
         results = bm.benchmark_system()
         assert results is not None
         assert results["execution_start"] > 0
@@ -524,11 +528,11 @@ class TestBenchmarkSystem:
     def test_system_metrics_structure(self, secbench_env, monkeypatch):
         tmp_path = secbench_env["tmp_path"]
         bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
-        
+
         def mock_sleep(secs):
             raise KeyboardInterrupt()
         monkeypatch.setattr(time, "sleep", mock_sleep)
-        
+
         results = bm.benchmark_system()
         assert "sys_cpu_times" in results
         assert "sys_virtual_memory" in results
@@ -540,14 +544,14 @@ class TestStatistics:
         tmp_path = secbench_env["tmp_path"]
         bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
         script_path = workloads_dir / "cpu_intensive.py"
-        
+
         bm.benchmark_command(f"{sys.executable} {script_path}")
         stats = bm.get_statistics_basic()
-        
+
         assert "timeseries" in stats
         assert "numericals" in stats
         assert "metadata" in stats
-        
+
         timeseries = stats["timeseries"]
         assert "timestamps_s" in timeseries
         assert "cpu_percentages_norm" in timeseries
@@ -558,10 +562,10 @@ class TestStatistics:
         tmp_path = secbench_env["tmp_path"]
         bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
         script_path = workloads_dir / "cpu_intensive.py"
-        
+
         bm.benchmark_command(f"{sys.executable} {script_path}")
         stats = bm.get_statistics_basic()
-        
+
         numericals = stats["numericals"]
         assert numericals["execution_time"] > 0
         assert numericals["memory_max_rss_mb"] > 10 # Since we allocated 50MB
@@ -571,7 +575,7 @@ class TestStatistics:
         tmp_path = secbench_env["tmp_path"]
         bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
         script_path = workloads_dir / "cpu_intensive.py"
-        
+
         bm.benchmark_command(f"{sys.executable} {script_path}")
         stats = bm.get_statistics_basic(with_raw=True)
         assert "raw" in stats
@@ -580,14 +584,14 @@ class TestStatistics:
         tmp_path = secbench_env["tmp_path"]
         bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
         script_path = workloads_dir / "cpu_intensive.py"
-        
+
         bm.benchmark_command(f"{sys.executable} {script_path}")
         stats = bm.get_statistics_full()
-        
+
         assert "timeseries" in stats
         assert "numericals" in stats
         assert "metadata" in stats
-        
+
         ts = stats["timeseries"]
         assert "cpu_percentages_moving_avg" in ts
         assert "memory_values_rss_mb_moving_avg" in ts
@@ -599,10 +603,10 @@ class TestStatistics:
         tmp_path = secbench_env["tmp_path"]
         bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
         script_path = workloads_dir / "cpu_intensive.py"
-        
+
         bm.benchmark_command(f"{sys.executable} {script_path}")
         raw = bm.get_raw_results()
-        
+
         assert isinstance(raw["sample_milliseconds"], list)
         assert isinstance(raw["cpu_percentages"], list)
         assert isinstance(raw["memory_values"], list)
@@ -614,10 +618,10 @@ class TestStatistics:
         tmp_path = secbench_env["tmp_path"]
         bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
         script_path = workloads_dir / "cpu_intensive.py"
-        
+
         bm.benchmark_command(f"{sys.executable} {script_path}")
         meta = bm.get_metadata()
-        
+
         expected_keys = {"target_process_pid", "execution_start", "execution_end", "exit_status",
                          "std_out", "err_out", "terminated", "skip_benchmarking"}
         assert set(meta.keys()) == expected_keys
@@ -628,9 +632,9 @@ class TestPlotStatistics:
         tmp_path = secbench_env["tmp_path"]
         bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
         script_path = workloads_dir / "cpu_intensive.py"
-        
+
         bm.benchmark_command(f"{sys.executable} {script_path}")
-        
+
         plt.close('all')
         before = len(plt.get_fignums())
         bm.plot_statistics()
@@ -688,10 +692,10 @@ class TestCSVExport:
         tmp_path = secbench_env["tmp_path"]
         bm = SecBench(interval=0.05, save_to_file=True, cwd=str(tmp_path))
         script_path = workloads_dir / "cpu_intensive.py"
-        
+
         bm.benchmark_command(f"{sys.executable} {script_path}", analysis_id="csv_headers")
         csv_file = tmp_path / "results-csv_headers" / "live_metrics-csv_headers.csv"
-        
+
         assert csv_file.exists()
         with open(csv_file, "r") as f:
             reader = csv.reader(f)
@@ -704,10 +708,10 @@ class TestCSVExport:
         tmp_path = secbench_env["tmp_path"]
         bm = SecBench(interval=0.05, save_to_file=True, cwd=str(tmp_path))
         script_path = workloads_dir / "cpu_intensive.py"
-        
+
         bm.benchmark_command(f"{sys.executable} {script_path}", analysis_id="csv_rows")
         csv_file = tmp_path / "results-csv_rows" / "live_metrics-csv_rows.csv"
-        
+
         with open(csv_file, "r") as f:
             reader = csv.reader(f)
             headers = next(reader)
@@ -753,12 +757,12 @@ class TestCSVReload:
         tmp_path = secbench_env["tmp_path"]
         bm = SecBench(interval=0.05, save_to_file=True, cwd=str(tmp_path))
         script_path = workloads_dir / "cpu_intensive.py"
-        
+
         # Execute, exporting CSV
         bm.benchmark_command(f"{sys.executable} {script_path}", analysis_id="csv_round_trip")
         bm.load_metrics_from_csv()
         stats_orig = bm.get_statistics_basic()
-        
+
         # Create a fresh benchmarker and reload metrics from CSV
         bm2 = SecBench(interval=0.05, cwd=str(tmp_path))
         # Set dummy metadata values so reload doesn't crash on statistics computation
@@ -770,10 +774,10 @@ class TestCSVReload:
         bm2.shared_process_dict["err_out"] = bm.shared_process_dict["err_out"]
         bm2.shared_process_dict["terminated"] = bm.shared_process_dict["terminated"]
         bm2.shared_process_dict["skip_benchmarking"] = bm.shared_process_dict["skip_benchmarking"]
-        
+
         bm2.load_metrics_from_csv(analysis_id="csv_round_trip")
         stats_reloaded = bm2.get_statistics_basic()
-        
+
         assert (
             stats_reloaded["numericals"]["execution_time"]
             == stats_orig["numericals"]["execution_time"]
@@ -794,15 +798,15 @@ class TestLoadDockerResults:
         analysis_id = "test_analysis_123"
         results_dir = tmp_path / "results_docker"
         results_dir.mkdir(parents=True, exist_ok=True)
-        
+
         stats_data = {"numericals": {"cpu_avg": 42.0}}
         meta_data = {"exit_status": 0}
-        
+
         with open(results_dir / f"statistics-{analysis_id}.json", "w") as f:
             json.dump(stats_data, f)
         with open(results_dir / f"metadata-{analysis_id}.json", "w") as f:
             json.dump(meta_data, f)
-            
+
         bm = SecBench()
         success, stats, meta = bm.load_docker_results(str(results_dir), analysis_id)
         assert success is True
@@ -823,7 +827,7 @@ class TestAMQPConnectionFailure:
         bm = SecBench(interval=0.05, save_to_file=False, streaming_mode=True, cwd=str(tmp_path))
         bm.amqp_url = "amqp://bogus_guest:bogus_pass@localhost:9999/%2F"
         bm.queue_name = "test_bogus_queue"
-        
+
         # Verify that it doesn't crash but exits or continues gracefully
         results = bm.benchmark_command("echo hello_bogus")
         assert results is not None

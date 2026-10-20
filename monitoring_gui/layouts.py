@@ -1,6 +1,8 @@
+from typing import List, Dict, Any, Optional, Tuple
+
 from dash import dcc, html
 import plotly.graph_objects as go
-from typing import List, Dict, Any, Optional, Tuple
+
 from .data_manager import resolve_csv_path
 
 # DOM styles use CSS variables; Plotly needs concrete colors from the same palette.
@@ -237,7 +239,7 @@ def make_menu_view(csv_options: List[Dict[str, str]], initial_csv: Optional[str]
                     "marginBottom": "20px", "lineHeight": "1.5"
                 }
             ),
-            
+
             html.Label(
                 "Target Telemetry Source(s) (Select 1 or More CSV / Queue Files):",
                 style={

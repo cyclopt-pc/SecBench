@@ -1,19 +1,20 @@
 # Tests intentionally use internal AMQP helpers to verify broker connections and queue expiration.
 # pylint: disable=protected-access
 
-import pytest
-import sys
-import os
-import time
-import subprocess
-import pika
-import json
 import csv
+import json
+import os
 from pathlib import Path
+import subprocess
+import sys
+import time
 
-from secbench.secbench import SecBench
-from monitoring_gui.consumer import SingleConsumerThread, MultiQueueConsumerManager
+import pika
+import pytest
+
 from conftest import is_docker_available
+from monitoring_gui.consumer import SingleConsumerThread, MultiQueueConsumerManager
+from secbench.secbench import SecBench
 
 @pytest.mark.skipif(not is_docker_available(), reason="Docker is not available")
 class TestAMQPIntegration:
@@ -164,13 +165,13 @@ class TestAMQPIntegration:
         # 5. Verify that consumer created CSV and parsed it correctly
         csv_file = results_dir / f"{queue_name}.csv"
         assert csv_file.exists()
-        
+
         with open(csv_file, "r") as f:
             reader = csv.reader(f)
             headers = next(reader)
             assert "sample_milliseconds" in headers
             assert "cpu_percentages" in headers
-            
+
             data_row = next(reader)
             assert len(data_row) > 0
 
@@ -220,7 +221,7 @@ class TestAMQPIntegration:
         status = manager.get_status()
         assert status["overall_status"] == "RUNNING"
         assert status["active_queues_count"] == 2
-        
+
         # Verify both queues detail list
         details = status["queue_details"]
         names = [d["queue_name"] for d in details]
