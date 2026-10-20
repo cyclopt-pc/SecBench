@@ -27,4 +27,4 @@ if __name__ == "__main__":
     print("Starting Machine Real-Time Telemetry & Monitoring GUI...")
     print(f"Access the interface in your browser at: http://127.0.0.1:{port}")
     print("=" * 60)
-    app.run(host="0.0.0.0", port=port, debug=False)
+    app.run(host="127.0.0.1", port=port, debug=False)

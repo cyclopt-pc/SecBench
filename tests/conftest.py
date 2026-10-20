@@ -23,7 +23,8 @@ def workloads_dir():
 
 def is_docker_available():
     try:
-        res = subprocess.run(["docker", "ps"], capture_output=True, timeout=5)
+        # A nonzero exit status means Docker is unavailable; inspect it below.
+        res = subprocess.run(["docker", "ps"], capture_output=True, timeout=5, check=False)
         return res.returncode == 0
     except Exception:
         return False

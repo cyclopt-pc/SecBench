@@ -124,7 +124,6 @@ class SecBench(DockerManager):
         self.streaming_mode = streaming_mode
         self.amqp_url = None
         self.queue_name = None
-        self.analysis_id = None
         self.results_folder_path = None
         self.is_docker_exec = (execution_environment in ('docker', 'docker-gvisor')) or (not ishost)
 
@@ -744,7 +743,7 @@ class SecBench(DockerManager):
             env_vars = {}
 
         if self.save_to_file or self.streaming_mode:
-            self.update_interval = int(os.getenv('UPDATE_INTERVAL', 5))
+            self.update_interval = int(os.getenv('UPDATE_INTERVAL', '5'))
 
         self._setup_secbench()
 
@@ -947,7 +946,7 @@ class SecBench(DockerManager):
         self._init_shared_dict()
 
         if self.save_to_file or self.streaming_mode:
-            self.update_interval = int(os.getenv('UPDATE_INTERVAL', 5))
+            self.update_interval = int(os.getenv('UPDATE_INTERVAL', '5'))
 
         # Start the monitoring process — skip the PID spin-wait
         print("Starting system monitoring (press Ctrl+C to stop)")
@@ -1047,7 +1046,7 @@ class SecBench(DockerManager):
         self._init_shared_dict()
 
         if self.save_to_file or self.streaming_mode:
-            self.update_interval = int(os.getenv('UPDATE_INTERVAL', 5))
+            self.update_interval = int(os.getenv('UPDATE_INTERVAL', '5'))
 
         self._validate_target_sources_do_not_overlap(valid_pids, containers)
 

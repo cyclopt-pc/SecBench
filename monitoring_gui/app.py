@@ -161,7 +161,7 @@ def handle_consumer_toggle(n_clicks, n_intervals, amqp_url, queue_name, current_
             "border": "none", "borderRadius": "6px", "fontWeight": "600",
             "cursor": "pointer", "fontSize": "13px"
         }
-        badge = html.Span(f"Consumer: ERROR", style={
+        badge = html.Span("Consumer: ERROR", style={
             "padding": "6px 14px", "borderRadius": "20px", "fontSize": "12px",
             "fontWeight": "600", "backgroundColor": "rgba(248,81,73,0.15)", "color": ACCENT_RED,
             "border": f"1px solid {ACCENT_RED}"

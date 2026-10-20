@@ -32,7 +32,7 @@ class TestAMQPIntegration:
             "--name", self.container_name,
             "-p", "5672:5672",
             "rabbitmq:3"
-        ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
 
         # Allow container some time to start and accept connections
         rabbitmq_started = False
@@ -48,9 +48,10 @@ class TestAMQPIntegration:
                 time.sleep(1.0)
 
         if not rabbitmq_started:
+            # Cleanup is best effort so it does not hide the startup failure.
             subprocess.run(
                 ["docker", "rm", "-f", self.container_name],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False
             )
             pytest.skip("RabbitMQ failed to start in time")
 
@@ -58,9 +59,10 @@ class TestAMQPIntegration:
 
         # 4. Clean up the Docker container
         print(f"Stopping RabbitMQ container: {self.container_name}")
+        # Cleanup is best effort if the container was already removed.
         subprocess.run(
             ["docker", "rm", "-f", self.container_name],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False
         )
 
     @staticmethod

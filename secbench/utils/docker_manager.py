@@ -237,6 +237,7 @@ class DockerManager:
         runtime (str): Container runtime ('runc' or 'runsc' for gVisor)
         cpu_limit (int): Maximum CPU cores allocated to containers
         mem_limit (str): Maximum memory limit for containers
+        analysis_id (str or None): Run identifier configured before metrics are exported
     
     Main Methods:
         create_dockerfile: Generate dynamic Dockerfiles from templates
@@ -263,6 +264,7 @@ class DockerManager:
 
         self.cpu_limit = cpu_limit
         self.mem_limit = mem_limit
+        self.analysis_id = None
 
     def _require_docker(self):
         """Return a Docker client or raise a mode-specific, actionable error."""
