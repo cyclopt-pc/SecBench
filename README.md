@@ -715,6 +715,15 @@ The visualization view displays the selected charts without summary metric cards
 5. Select the `secbench-<analysis_id>` queue after the SecBench run has created
    it. The GUI does not create queues itself.
 
+The GUI reads the broker URL only from `monitoring_gui/.env` at startup.
+Change that file and restart the dashboard to switch brokers. The page displays
+only the hostname, with no editable URL field or credentials. Neither `config.json`
+nor a separately exported `AMQP_URL` overrides this setting.
+
+If `AMQP_URL` is missing or invalid, broker discovery and consumer startup are
+disabled; existing CSV files can still be viewed. Discovery requests do not follow
+redirects to other URLs.
+
 ---
 
 ## License

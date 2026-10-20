@@ -3,9 +3,9 @@ import os
 import time
 
 from dash import Dash, dcc, html, Input, Output, State, ALL, ctx, no_update
-from dotenv import load_dotenv
+from dotenv import dotenv_values
 
-from .consumer import consumer_manager, fetch_rabbitmq_queues
+from .consumer import consumer_manager, fetch_rabbitmq_queues, parse_broker_url
 from .data_manager import (
     list_csv_files,
     inspect_csv_columns,
@@ -21,7 +21,7 @@ from .layouts import (
 
 # ── Load Configuration Defaults & Environment Variables ────────────────────
 GUI_DIR = os.path.dirname(os.path.abspath(__file__))
-load_dotenv(os.path.join(GUI_DIR, ".env"), override=True)
+gui_env = dotenv_values(os.path.join(GUI_DIR, ".env"))
 
 CONFIG_PATH = os.path.join(GUI_DIR, "config.json")
 try:
@@ -30,9 +30,15 @@ try:
 except Exception:
     config = {}
 
-DEFAULT_AMQP_URL = os.environ.get("AMQP_URL") or config.get(
-    "amqp_url", "amqp://guest:guest@localhost:5672/"
-)
+AMQP_URL = (gui_env.get("AMQP_URL") or "").strip()
+BROKER_HOST = None
+BROKER_CONFIG_ERROR = None
+try:
+    BROKER_HOST = parse_broker_url(AMQP_URL).hostname
+except ValueError:
+    BROKER_CONFIG_ERROR = (
+        "Set a valid AMQP_URL in monitoring_gui/.env and restart the dashboard."
+    )
 DEFAULT_QUEUE = config.get("default_queue", None)
 DEFAULT_CPUS = config.get("available_cpus", 2)
 REFRESH_INTERVAL = config.get("refresh_interval_ms", 2000)
@@ -67,7 +73,7 @@ app.layout = html.Div(id="app-shell", style=make_app_style(), children=[
     make_header(),
 
     html.Div(style={"maxWidth": "1400px", "margin": "0 auto", "padding": "0 20px"}, children=[
-        make_consumer_panel(DEFAULT_AMQP_URL, DEFAULT_QUEUE),
+        make_consumer_panel(BROKER_HOST, DEFAULT_QUEUE),
         make_menu_view(csv_files, initial_csv),
         make_plots_view()
     ])
@@ -89,23 +95,27 @@ def update_theme(theme):
     ],
     [Input("btn-consumer-toggle", "n_clicks"), Input("live-interval", "n_intervals")],
     [
-        State("amqp-url-input", "value"),
         State("queue-name-dropdown", "value"),
         State("csv-picker", "options")
     ],
     prevent_initial_call=False
 )
-def handle_consumer_toggle(n_clicks, _n_intervals, amqp_url, queue_name, _current_options):
+def handle_consumer_toggle(n_clicks, _n_intervals, queue_name, _current_options):
     triggered_id = ctx.triggered_id
 
     if triggered_id == "btn-consumer-toggle" and n_clicks > 0:
         if consumer_manager.is_running():
             consumer_manager.stop_all()
         else:
+            if BROKER_CONFIG_ERROR:
+                return (
+                    no_update, no_update, no_update,
+                    html.Span(BROKER_CONFIG_ERROR, style={"color": ACCENT_WARN}), no_update
+                )
             results_dir = resolve_results_dir()[0]
             q_input = queue_name or DEFAULT_QUEUE
             consumer_manager.start_all(
-                amqp_url=amqp_url or DEFAULT_AMQP_URL,
+                amqp_url=AMQP_URL,
                 queues_input=q_input,
                 default_cpus=DEFAULT_CPUS,
                 results_dir=results_dir
@@ -190,14 +200,19 @@ def handle_consumer_toggle(n_clicks, _n_intervals, amqp_url, queue_name, _curren
     ],
     [Input("btn-discover-queues", "n_clicks")],
     [
-        State("amqp-url-input", "value"),
         State("queue-name-dropdown", "value")
     ],
     prevent_initial_call=True
 )
-def discover_broker_queues(n_clicks, amqp_url, _current_queues):
+def discover_broker_queues(n_clicks, _current_queues):
     if not n_clicks:
         return no_update, no_update, no_update
+
+    if BROKER_CONFIG_ERROR:
+        return (
+            no_update, no_update,
+            html.Span(BROKER_CONFIG_ERROR, style={"color": ACCENT_WARN})
+        )
 
     # Local SecBench CSV names provide AMQP fallback candidates when the broker
     # management API is unavailable.
@@ -209,7 +224,7 @@ def discover_broker_queues(n_clicks, amqp_url, _current_queues):
     })
 
     discovered = fetch_rabbitmq_queues(
-        amqp_url or DEFAULT_AMQP_URL, candidate_queues=candidate_queues
+        AMQP_URL, candidate_queues=candidate_queues
     )
     discovered = [
         queue for queue in discovered

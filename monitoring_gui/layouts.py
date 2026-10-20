@@ -120,7 +120,7 @@ def make_header():
     ])
 
 
-def make_consumer_panel(default_amqp_url: str, default_queue: Any):
+def make_consumer_panel(broker_host: Optional[str], default_queue: Any):
     if default_queue and isinstance(default_queue, str):
         initial_queues = [q.strip() for q in default_queue.split(",") if q.strip()]
     elif default_queue and isinstance(default_queue, list):
@@ -145,20 +145,21 @@ def make_consumer_panel(default_amqp_url: str, default_queue: Any):
             "display": "flex", "flexWrap": "wrap", "gap": "15px", "alignItems": "flex-end"
         }, children=[
             html.Div(style={"flex": "2", "minWidth": "240px"}, children=[
-                html.Label("AMQP Connection URL", style={
+                html.Label("Configured Broker", style={
                     "color": TEXT_DIM, "fontSize": "12px",
                     "marginBottom": "4px", "display": "block"
                 }),
-                dcc.Input(
-                    id="amqp-url-input",
-                    type="text",
-                    value=default_amqp_url,
-                    placeholder="amqp://guest:guest@localhost:5672/",
+                html.Div(
+                    broker_host or "Not configured",
                     style={
                         "width": "100%", "padding": "8px 12px", "backgroundColor": BG,
                         "color": TEXT, "border": f"1px solid {BORDER}",
                         "borderRadius": "6px", "fontSize": "13px"
                     }
+                ),
+                html.Small(
+                    "Set AMQP_URL in monitoring_gui/.env and restart to change the broker.",
+                    style={"color": TEXT_DIM, "fontSize": "11px"}
                 )
             ]),
             html.Div(style={"flex": "3", "minWidth": "300px"}, children=[
@@ -181,6 +182,7 @@ def make_consumer_panel(default_amqp_url: str, default_queue: Any):
             html.Div(children=[
                 html.Button(
                     "🔍 Discover Broker Queues", id="btn-discover-queues", n_clicks=0,
+                    disabled=not broker_host,
                     style={
                         "padding": "9px 16px", "backgroundColor": BG, "color": ACCENT,
                         "border": f"1px solid {ACCENT}", "borderRadius": "6px",
@@ -188,11 +190,15 @@ def make_consumer_panel(default_amqp_url: str, default_queue: Any):
                         "marginRight": "8px"
                     }
                 ),
-                html.Button("Start Consumer(s)", id="btn-consumer-toggle", n_clicks=0, style={
-                    "padding": "9px 20px", "backgroundColor": ACCENT_GREEN, "color": "#ffffff",
-                    "border": "none", "borderRadius": "6px", "fontWeight": "600",
-                    "cursor": "pointer", "fontSize": "13px", "transition": "background 0.2s"
-                })
+                html.Button(
+                    "Start Consumer(s)", id="btn-consumer-toggle", n_clicks=0,
+                    disabled=not broker_host, style={
+                        "padding": "9px 20px", "backgroundColor": ACCENT_GREEN,
+                        "color": "#ffffff", "border": "none", "borderRadius": "6px",
+                        "fontWeight": "600", "cursor": "pointer", "fontSize": "13px",
+                        "transition": "background 0.2s"
+                    }
+                )
             ]),
         ]),
         html.Div(id="consumer-info-banner", style={

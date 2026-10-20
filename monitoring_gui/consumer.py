@@ -1,7 +1,9 @@
 import base64
 import csv
+import ipaddress
 import json
 import os
+import re
 import threading
 import time
 from typing import Dict, Any, List, Optional, Union
@@ -9,6 +11,44 @@ import urllib.parse
 import urllib.request
 
 import pika
+
+
+def parse_broker_url(url):
+    """Validate the configured AMQP URL before using its host for discovery."""
+    if (
+        not isinstance(url, str)
+        or any(ord(char) <= 32 or ord(char) == 127 for char in url)
+        or "\\" in url
+    ):
+        raise ValueError("Invalid AMQP_URL")
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        if (
+            parsed.scheme not in ("amqp", "amqps")
+            or not parsed.hostname
+            or parsed.fragment
+            or parsed.netloc.count("@") > 1
+            or (parsed.port is not None and not 1 <= parsed.port <= 65535)
+        ):
+            raise ValueError("Invalid AMQP_URL")
+        hostname = parsed.hostname.encode("idna").decode("ascii")
+        if ":" in hostname:
+            ipaddress.IPv6Address(hostname)
+        elif len(hostname) > 253 or not all(
+            re.fullmatch(r"[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?", label)
+            for label in hostname.rstrip(".").split(".")
+        ):
+            raise ValueError("Invalid AMQP_URL")
+    except (ValueError, UnicodeError):
+        raise ValueError("Invalid AMQP_URL") from None
+    return parsed
+
+
+class _RejectRedirects(urllib.request.HTTPRedirectHandler):
+    """Keep discovery on the configured broker and avoid forwarding its credentials."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 
 def check_queue_exists_amqp(amqp_url: str, candidate_queues: List[str]) -> List[Dict[str, Any]]:
@@ -62,40 +102,53 @@ def fetch_rabbitmq_queues(
     if not amqp_url:
         return []
 
+    try:
+        parsed = parse_broker_url(amqp_url)
+    except ValueError:
+        return []
+
     # 1. Try HTTP / HTTPS Management API with Basic Auth
     try:
-        parsed = urllib.parse.urlparse(amqp_url)
         username = urllib.parse.unquote(parsed.username) if parsed.username else "guest"
         password = urllib.parse.unquote(parsed.password) if parsed.password else "guest"
-        hostname = parsed.hostname or "localhost"
-        vhost = parsed.path.strip("/") or "%2F"
+        hostname = parsed.hostname.encode("idna").decode("ascii")
+        authority = f"[{hostname}]" if ":" in hostname else hostname
+        vhost = urllib.parse.quote(urllib.parse.unquote(parsed.path.strip("/") or "/"), safe="")
 
         auth_str = f"{username}:{password}"
         b64_auth = base64.b64encode(auth_str.encode("utf-8")).decode("utf-8")
 
-        is_ssl = parsed.scheme in ("amqps", "https")
+        is_ssl = parsed.scheme == "amqps"
 
         endpoints = []
         if is_ssl:
             endpoints.extend([
-                f"https://{hostname}/api/queues/{vhost}",
-                f"https://{hostname}/api/queues",
-                f"https://{hostname}:15672/api/queues/{vhost}",
-                f"https://{hostname}:15672/api/queues",
+                f"https://{authority}/api/queues/{vhost}",
+                f"https://{authority}/api/queues",
+                f"https://{authority}:15672/api/queues/{vhost}",
+                f"https://{authority}:15672/api/queues",
             ])
         else:
             endpoints.extend([
-                f"http://{hostname}:15672/api/queues/{vhost}",
-                f"http://{hostname}:15672/api/queues",
-                f"http://{hostname}/api/queues/{vhost}",
-                f"http://{hostname}/api/queues",
+                f"http://{authority}:15672/api/queues/{vhost}",
+                f"http://{authority}:15672/api/queues",
+                f"http://{authority}/api/queues/{vhost}",
+                f"http://{authority}/api/queues",
             ])
 
+        opener = urllib.request.build_opener(_RejectRedirects())
         for mgmt_url in endpoints:
             try:
+                destination = urllib.parse.urlsplit(mgmt_url)
+                if (
+                    destination.scheme not in ("http", "https")
+                    or destination.hostname != hostname
+                    or destination.port not in (None, 15672)
+                ):
+                    continue
                 req = urllib.request.Request(mgmt_url)
                 req.add_header("Authorization", f"Basic {b64_auth}")
-                with urllib.request.urlopen(req, timeout=3.0) as resp:
+                with opener.open(req, timeout=3.0) as resp:
                     if resp.status == 200:
                         data = json.loads(resp.read().decode("utf-8"))
                         if isinstance(data, list):
