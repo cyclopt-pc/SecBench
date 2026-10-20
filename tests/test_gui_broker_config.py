@@ -19,8 +19,8 @@ import pytest
 from monitoring_gui import consumer, data_manager
 
 
-@pytest.fixture
-def load_gui(monkeypatch, tmp_path):
+@pytest.fixture(name="load_gui")
+def gui_loader_fixture(monkeypatch, tmp_path):
     """Load the real Dash app with an isolated .env and no broker connections."""
     gui_dir = Path(consumer.__file__).resolve().parent
     read_dotenv = dotenv.dotenv_values
