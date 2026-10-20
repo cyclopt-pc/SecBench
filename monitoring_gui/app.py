@@ -15,9 +15,9 @@ from .data_manager import (
     resolve_results_dir
 )
 from .layouts import (
-    BG, SURFACE, BORDER, TEXT, TEXT_DIM, ACCENT, ACCENT_GREEN, ACCENT_RED, ACCENT_PURPLE,
+    BG, SURFACE, SURFACE_HOVER, BORDER, TEXT, TEXT_DIM, ACCENT, ACCENT_GREEN, ACCENT_RED, ACCENT_WARN,
     GRAPH_CONFIG, make_header, make_consumer_panel, make_menu_view, make_plots_view,
-    make_card_style, build_figure
+    make_card_style, build_figure, make_app_style
 )
 
 from dotenv import load_dotenv
@@ -38,10 +38,16 @@ DEFAULT_QUEUE = config.get("default_queue", None)
 DEFAULT_CPUS = config.get("available_cpus", 2)
 REFRESH_INTERVAL = config.get("refresh_interval_ms", 2000)
 
-COLOR_PALETTE = [
+DARK_COLOR_PALETTE = [
     "#58a6ff", "#f78166", "#3fb950", "#bc8cff", "#d29922",
     "#79c0ff", "#ffa657", "#56d364", "#d2a8ff", "#e3b341",
     "#38bdf8", "#fb923c", "#4ade80", "#c084fc", "#facc15"
+]
+
+LIGHT_COLOR_PALETTE = [
+    "#0969da", "#bc4c00", "#1a7f37", "#8250df", "#9a6700",
+    "#0550ae", "#a40e26", "#116329", "#6639ba", "#7d4e00",
+    "#087e8b", "#953800", "#2d6a4f", "#a02e8b", "#6e5b00"
 ]
 
 # ── Initialize Dash App ──────────────────────────────────────────────────
@@ -54,11 +60,7 @@ app = Dash(
 csv_files = list_csv_files()
 initial_csv = None
 
-app.layout = html.Div(style={
-    "backgroundColor": BG, "color": TEXT, "minHeight": "100vh",
-    "fontFamily": "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
-    "paddingBottom": "40px"
-}, children=[
+app.layout = html.Div(id="app-shell", style=make_app_style(), children=[
     dcc.Interval(id="live-interval", interval=REFRESH_INTERVAL, n_intervals=0),
     dcc.Store(id="active-view-store", data="menu"),
     dcc.Store(id="selected-metrics-store", data=[]),
@@ -71,6 +73,11 @@ app.layout = html.Div(style={
         make_plots_view()
     ])
 ])
+
+@app.callback(Output("app-shell", "style"), Input("theme-picker", "value"))
+def update_theme(theme):
+    return make_app_style(theme)
+
 
 # ── Callback 1: Consumer Start/Stop Toggle ─────────────────────────────────
 @app.callback(
@@ -130,7 +137,7 @@ def handle_consumer_toggle(n_clicks, n_intervals, amqp_url, queue_name, current_
     elif st == "CONNECTING":
         btn_text = "Connecting..."
         btn_style = {
-            "padding": "9px 20px", "backgroundColor": ACCENT, "color": "#ffffff",
+            "padding": "9px 20px", "backgroundColor": ACCENT, "color": "var(--on-accent)",
             "border": "none", "borderRadius": "6px", "fontWeight": "600", "cursor": "pointer", "fontSize": "13px"
         }
         badge = html.Span("Consumers: CONNECTING...", style={
@@ -160,7 +167,7 @@ def handle_consumer_toggle(n_clicks, n_intervals, amqp_url, queue_name, current_
         }
         badge = html.Span("Consumer: STOPPED", style={
             "padding": "6px 14px", "borderRadius": "20px", "fontSize": "12px",
-            "fontWeight": "600", "backgroundColor": "#21262d", "color": TEXT_DIM,
+            "fontWeight": "600", "backgroundColor": SURFACE_HOVER, "color": TEXT_DIM,
             "border": f"1px solid {BORDER}"
         })
         banner = "Consumer is idle. Click 'Start Consumer(s)' to receive live RabbitMQ telemetry."
@@ -427,11 +434,10 @@ def toggle_views(n_launch, n_edit, checklist_values, checklist_ids):
         )
 
 
-# ── Callback 5: Real-Time Figures & KPI Ribbon Generator ────────────────────
+# ── Callback 5: Real-Time Figures Generator ────────────────────
 @app.callback(
     [
         Output("plots-grid-container", "children"),
-        Output("kpi-summary-ribbon", "children"),
         Output("total-samples-count", "children"),
         Output("active-file-indicator", "children")
     ],
@@ -439,7 +445,8 @@ def toggle_views(n_launch, n_edit, checklist_values, checklist_ids):
         Input("live-interval", "n_intervals"),
         Input("selected-metrics-store", "data"),
         Input("layout-mode", "value"),
-        Input("window-size-picker", "value")
+        Input("window-size-picker", "value"),
+        Input("theme-picker", "value")
     ],
     [
         State("csv-picker", "value"),
@@ -447,18 +454,18 @@ def toggle_views(n_launch, n_edit, checklist_values, checklist_ids):
         State("plots-view-container", "style")
     ]
 )
-def update_plots(n_intervals, selected_metrics, layout_mode, window_size, csv_picker_value, auto_refresh, view_style):
+def update_plots(n_intervals, selected_metrics, layout_mode, window_size, theme, csv_picker_value, auto_refresh, view_style):
     if not view_style or view_style.get("display") == "none":
-        return no_update, no_update, no_update, no_update
+        return no_update, no_update, no_update
 
     # If triggered by live interval but auto-refresh is paused, do nothing
     if ctx.triggered_id == "live-interval" and (not auto_refresh or "live" not in auto_refresh):
-        return no_update, no_update, no_update, no_update
+        return no_update, no_update, no_update
 
     if not csv_picker_value or not selected_metrics:
         empty_msg = html.Div("No telemetry sources or metrics selected. Click 'Edit Metrics' to select metrics.",
                              style={"color": TEXT_DIM, "padding": "20px", "textAlign": "center", "width": "100%"})
-        return empty_msg, [], "0 Samples", "Sources: None"
+        return empty_msg, "0 Samples", "Sources: None"
 
     csv_paths = [csv_picker_value] if isinstance(csv_picker_value, str) else csv_picker_value
     info = inspect_csv_columns(csv_paths)
@@ -473,32 +480,7 @@ def update_plots(n_intervals, selected_metrics, layout_mode, window_size, csv_pi
     total_samples = sum(t[2] for t in multi_data.values())
     samples_count = f"Total Samples: {total_samples:,}"
 
-    # Build KPI Summary Ribbon
-    kpis = []
-    for fname, (ts, data_dict, total_rows) in multi_data.items():
-        metrics_for_this_file = list(data_dict.keys())
-        for m in metrics_for_this_file[:4]:
-            vals = data_dict.get(m, [])
-            valid_vals = [v for v in vals if v is not None]
-            if not valid_vals:
-                continue
-            curr_val = valid_vals[-1]
-            prev_val = valid_vals[-2] if len(valid_vals) > 1 else curr_val
-            diff = curr_val - prev_val
-            diff_color = ACCENT_GREEN if diff >= 0 else ACCENT_RED
-
-            source_tag = f"[{fname.replace('.csv', '')}] " if len(multi_data) > 1 else ""
-            clean_name = source_tag + m.replace("sys_", "").replace("_percent", "%").replace("_", " ").title()
-
-            kpi_card = html.Div(style={
-                "backgroundColor": SURFACE, "borderRadius": "8px", "border": f"1px solid {BORDER}",
-                "padding": "10px 16px", "flex": "1 1 180px", "minWidth": "160px"
-            }, children=[
-                html.Div(clean_name, style={"fontSize": "11px", "color": TEXT_DIM, "fontWeight": "500", "whiteSpace": "nowrap", "overflow": "hidden", "textOverflow": "ellipsis"}),
-                html.Div(f"{curr_val:,.2f}", style={"fontSize": "18px", "fontWeight": "700", "color": TEXT, "marginTop": "2px"}),
-                html.Div(f"{'+' if diff >= 0 else ''}{diff:.2f}", style={"fontSize": "11px", "color": diff_color, "fontWeight": "600", "marginTop": "2px"})
-            ])
-            kpis.append(kpi_card)
+    color_palette = DARK_COLOR_PALETTE if theme == "dark" else LIGHT_COLOR_PALETTE
 
     chart_cards = []
     color_idx = 0
@@ -520,11 +502,11 @@ def update_plots(n_intervals, selected_metrics, layout_mode, window_size, csv_pi
                 vals = data_dict.get(m, [])
                 if not vals:
                     continue
-                color = COLOR_PALETTE[color_idx % len(COLOR_PALETTE)]
+                color = color_palette[color_idx % len(color_palette)]
                 color_idx += 1
 
                 clean_title = f"{m.replace('_', ' ').title()}"
-                fig = build_figure([(ts, vals, clean_title, color)], title=f"{clean_title} ({fname})")
+                fig = build_figure([(ts, vals, clean_title, color)], title=f"{clean_title} ({fname})", theme=theme)
 
                 graph_id = f"graph-{fname.replace('.', '_')}-{m.replace('.', '_')}"
                 card = html.Div(style=make_card_style(flex_basis="48%"), children=[
@@ -548,18 +530,18 @@ def update_plots(n_intervals, selected_metrics, layout_mode, window_size, csv_pi
                 vals = data_dict.get(m, [])
                 if not vals:
                     continue
-                color = COLOR_PALETTE[color_idx % len(COLOR_PALETTE)]
+                color = color_palette[color_idx % len(color_palette)]
                 color_idx += 1
                 label = f"{fname.replace('.csv', '')}" if len(multi_data) > 1 else m.replace("_", " ").title()
                 traces.append((ts, vals, label, color))
 
             if traces:
                 clean_title = m.replace("_", " ").title()
-                fig = build_figure(traces, title=clean_title)
+                fig = build_figure(traces, title=clean_title, theme=theme)
                 graph_id = f"graph-{m.replace('.', '_')}"
                 card = html.Div(style=make_card_style(flex_basis="48%"), children=[
                     dcc.Graph(id=graph_id, figure=fig, config=GRAPH_CONFIG, style={"width": "100%", "height": "100%"})
                 ])
                 chart_cards.append(card)
 
-    return chart_cards, kpis, samples_count, active_indicator
+    return chart_cards, samples_count, active_indicator

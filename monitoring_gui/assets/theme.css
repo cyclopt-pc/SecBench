@@ -1,0 +1,75 @@
+body {
+    margin: 0;
+    background: #f6f8fa;
+}
+
+#app-shell {
+    /* Theme the dropdown menus, search fields, and selection controls in Dash. */
+    --Dash-Stroke-Strong: var(--border);
+    --Dash-Stroke-Weak: var(--border);
+    --Dash-Fill-Interactive-Strong: var(--accent);
+    --Dash-Fill-Interactive-Weak: var(--surface-hover);
+    --Dash-Fill-Inverse-Strong: var(--surface);
+    --Dash-Text-Primary: var(--text);
+    --Dash-Text-Strong: var(--text);
+    --Dash-Text-Weak: var(--text-dim);
+    --Dash-Text-Disabled: var(--text-dim);
+    --Dash-Fill-Primary-Hover: var(--surface-hover);
+    --Dash-Fill-Primary-Active: var(--surface-hover);
+    --Dash-Fill-Disabled: var(--border);
+    accent-color: var(--accent);
+}
+
+#app-shell button {
+    font-family: inherit;
+    transition: background-color 0.15s, border-color 0.15s, box-shadow 0.15s;
+}
+
+#app-shell button:focus-visible,
+#app-shell input:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+}
+
+#btn-launch-plots:hover,
+#btn-consumer-toggle:hover {
+    filter: brightness(1.1);
+}
+
+#btn-discover-queues:hover,
+#btn-edit-metrics:hover,
+#app-shell .csv-preset-btn:hover {
+    background-color: var(--surface-hover) !important;
+    color: var(--accent) !important;
+    border-color: var(--accent) !important;
+}
+
+#app-shell .csv-preset-btn {
+    background-color: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 6px 14px;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.theme-picker {
+    margin-top: 4px;
+    font-size: 13px;
+}
+
+#app-shell .dash-dropdown-content {
+    color: var(--text);
+    font-family: inherit;
+}
+
+#app-shell .dash-dropdown-option:hover {
+    background-color: var(--surface-hover);
+}
+
+#app-shell input::placeholder {
+    color: var(--text-dim);
+    opacity: 1;
+}

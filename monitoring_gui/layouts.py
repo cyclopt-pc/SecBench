@@ -3,35 +3,51 @@ import plotly.graph_objects as go
 from typing import List, Dict, Any, Optional, Tuple
 from .data_manager import resolve_csv_path
 
-# ── Color Palette & Design System ──────────────────────────────────────────
-BG = "#0d1117"
-SURFACE = "#161b22"
-SURFACE_HOVER = "#21262d"
-BORDER = "#30363d"
-TEXT = "#c9d1d9"
-TEXT_DIM = "#8b949e"
-ACCENT = "#58a6ff"
-ACCENT_GREEN = "#3fb950"
-ACCENT_RED = "#f85149"
-ACCENT_WARN = "#d29922"
-ACCENT_PURPLE = "#bc8cff"
+# DOM styles use CSS variables; Plotly needs concrete colors from the same palette.
+THEMES = {
+    "light": {
+        "bg": "#f6f8fa", "surface": "#ffffff", "surface-hover": "#eef2f6",
+        "border": "#d0d7de", "text": "#1f2328", "text-dim": "#59636e",
+        "accent": "#0969da", "green": "#1a7f37", "red": "#cf222e",
+        "warn": "#9a6700", "purple": "#8250df", "on-accent": "#ffffff",
+        "shadow": "0 4px 16px rgba(31,35,40,0.08)",
+    },
+    "dark": {
+        "bg": "#0d1117", "surface": "#161b22", "surface-hover": "#21262d",
+        "border": "#30363d", "text": "#c9d1d9", "text-dim": "#8b949e",
+        "accent": "#58a6ff", "green": "#3fb950", "red": "#f85149",
+        "warn": "#d29922", "purple": "#bc8cff", "on-accent": "#0d1117",
+        "shadow": "0 4px 16px rgba(0,0,0,0.3)",
+    },
+}
+BG = "var(--bg)"
+SURFACE = "var(--surface)"
+SURFACE_HOVER = "var(--surface-hover)"
+BORDER = "var(--border)"
+TEXT = "var(--text)"
+TEXT_DIM = "var(--text-dim)"
+ACCENT = "var(--accent)"
+ACCENT_GREEN = "var(--green)"
+ACCENT_RED = "var(--red)"
+ACCENT_WARN = "var(--warn)"
+ACCENT_PURPLE = "var(--purple)"
+
+
+def make_app_style(theme="light"):
+    palette = THEMES.get(theme, THEMES["light"])
+    return {
+        **{f"--{key}": value for key, value in palette.items()},
+        "colorScheme": "dark" if theme == "dark" else "light",
+        "backgroundColor": BG, "color": TEXT, "minHeight": "100vh",
+        "fontFamily": "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+        "paddingBottom": "40px",
+    }
+
 
 CHART_LAYOUT = dict(
     autosize=True,
     height=320,
     margin=dict(l=50, r=25, t=45, b=35),
-    paper_bgcolor=SURFACE,
-    plot_bgcolor=BG,
-    font=dict(color=TEXT, size=12),
-    title_font=dict(size=14, color=TEXT),
-    xaxis=dict(
-        gridcolor=BORDER, zerolinecolor=BORDER,
-        title_font=dict(color=TEXT_DIM), tickfont=dict(color=TEXT_DIM),
-    ),
-    yaxis=dict(
-        gridcolor=BORDER, zerolinecolor=BORDER,
-        title_font=dict(color=TEXT_DIM), tickfont=dict(color=TEXT_DIM),
-    ),
 )
 
 GRAPH_CONFIG = {
@@ -51,98 +67,20 @@ def make_card_style(flex_basis: str = "48%", min_width: str = "320px") -> Dict[s
         "margin": "8px",
         "flex": f"1 1 {flex_basis}",
         "minWidth": min_width,
-        "boxShadow": "0 4px 12px rgba(0,0,0,0.3)"
+        "boxShadow": "var(--shadow)"
     }
 
 
 def make_header():
-    button_css = """
-    button, .dash-btn {
-        transition: all 0.15s cubic-bezier(0.4, 0, 0.2, 1) !important;
-    }
-    #btn-launch-plots {
-        background-color: #58a6ff !important;
-        color: #0d1117 !important;
-    }
-    #btn-launch-plots:hover {
-        background-color: #79c0ff !important;
-        color: #000000 !important;
-        box-shadow: 0 0 22px rgba(88, 166, 255, 0.8) !important;
-        transform: translateY(-2px);
-    }
-    #btn-launch-plots:active {
-        background-color: #388bfd !important;
-        color: #ffffff !important;
-        box-shadow: 0 0 12px rgba(56, 139, 253, 0.9) !important;
-        transform: translateY(1px) scale(0.95) !important;
-    }
-    #btn-consumer-toggle:hover {
-        filter: brightness(1.3);
-        box-shadow: 0 0 18px rgba(63, 185, 80, 0.7) !important;
-        transform: translateY(-2px);
-    }
-    #btn-consumer-toggle:active {
-        filter: brightness(0.8);
-        transform: translateY(1px) scale(0.95) !important;
-    }
-    #btn-discover-queues {
-        background-color: #21262d !important;
-        color: #58a6ff !important;
-        border: 1px solid #30363d !important;
-    }
-    #btn-discover-queues:hover {
-        background-color: #30363d !important;
-        color: #79c0ff !important;
-        border-color: #58a6ff !important;
-        box-shadow: 0 0 14px rgba(88, 166, 255, 0.5) !important;
-        transform: translateY(-1px);
-    }
-    #btn-discover-queues:active {
-        background-color: #161b22 !important;
-        color: #388bfd !important;
-        transform: scale(0.95) !important;
-    }
-    button {
-        font-family: inherit !important;
-        outline: none !important;
-        transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1) !important;
-    }
-
-    button.csv-preset-btn {
-        background-color: #161b22 !important;
-        color: #c9d1d9 !important;
-        border: 1px solid #30363d !important;
-        font-size: 12px !important;
-        font-weight: 600 !important;
-        padding: 6px 14px !important;
-        border-radius: 6px !important;
-        cursor: pointer !important;
-        margin-right: 4px !important;
-        transition: all 0.15s cubic-bezier(0.4, 0, 0.2, 1) !important;
-    }
-    button.csv-preset-btn:hover {
-        background-color: #21262d !important;
-        color: #58a6ff !important;
-        border-color: #58a6ff !important;
-        box-shadow: 0 0 10px rgba(88, 166, 255, 0.35) !important;
-        transform: translateY(-1px);
-    }
-    button.csv-preset-btn:active {
-        background-color: #30363d !important;
-        color: #79c0ff !important;
-        transform: scale(0.95) !important;
-    }
-    """
     return html.Div(style={
         "display": "flex",
         "justifyContent": "space-between",
         "alignItems": "center",
-        "padding": "16px 24px",
+        "padding": "16px 24px", "flexWrap": "wrap", "gap": "16px",
         "backgroundColor": SURFACE,
         "borderBottom": f"1px solid {BORDER}",
         "marginBottom": "20px"
     }, children=[
-        dcc.Markdown(f"<style>{button_css}</style>", dangerously_allow_html=True),
         html.Div([
             html.H1("Machine Real-Time Monitor", style={
                 "margin": "0", "fontSize": "22px", "fontWeight": "700", "color": TEXT,
@@ -152,12 +90,27 @@ def make_header():
                 "color": TEXT_DIM, "fontSize": "13px", "marginTop": "4px", "display": "block"
             })
         ]),
-        html.Div(id="global-status-badge", children=[
-            html.Span("Consumer: STOPPED", style={
-                "padding": "6px 14px", "borderRadius": "20px", "fontSize": "12px",
-                "fontWeight": "600", "backgroundColor": "#21262d", "color": TEXT_DIM,
-                "border": f"1px solid {BORDER}"
-            })
+        html.Div(style={"display": "flex", "alignItems": "center", "gap": "20px", "flexWrap": "wrap"}, children=[
+            html.Div(children=[
+                html.Span("Appearance", style={"fontSize": "12px", "color": TEXT_DIM}),
+                dcc.RadioItems(
+                    id="theme-picker",
+                    options=[{"label": " Light", "value": "light"}, {"label": " Dark", "value": "dark"}],
+                    value="light",
+                    persistence=True,
+                    persistence_type="local",
+                    inline=True,
+                    className="theme-picker",
+                    labelStyle={"cursor": "pointer", "marginRight": "12px"},
+                ),
+            ]),
+            html.Div(id="global-status-badge", children=[
+                html.Span("Consumer: STOPPED", style={
+                    "padding": "6px 14px", "borderRadius": "20px", "fontSize": "12px",
+                    "fontWeight": "600", "backgroundColor": SURFACE_HOVER, "color": TEXT_DIM,
+                    "border": f"1px solid {BORDER}"
+                })
+            ]),
         ])
     ])
 
@@ -241,9 +194,9 @@ def make_menu_view(csv_options: List[Dict[str, str]], initial_csv: Optional[str]
             "border": f"1px solid {BORDER}",
             "padding": "24px",
             "marginBottom": "24px",
-            "boxShadow": "0 4px 20px rgba(0,0,0,0.4)"
+            "boxShadow": "var(--shadow)"
         }, children=[
-            html.Div(style={"display": "flex", "alignItems": "center", "justifySpace": "space-between", "marginBottom": "16px"}, children=[
+            html.Div(style={"display": "flex", "alignItems": "center", "justifyContent": "space-between", "flexWrap": "wrap", "gap": "12px", "marginBottom": "16px"}, children=[
                 html.H2("Step 1: Select Telemetry Sources & Metrics", style={
                     "margin": "0", "fontSize": "18px", "fontWeight": "600", "color": TEXT
                 }),
@@ -330,9 +283,9 @@ def make_menu_view(csv_options: List[Dict[str, str]], initial_csv: Optional[str]
             # Launch Button
             html.Div(style={"textAlign": "center"}, children=[
                 html.Button("🚀 Start Real-Time Visualization", id="btn-launch-plots", n_clicks=0, style={
-                    "padding": "12px 32px", "backgroundColor": ACCENT, "color": "#000000",
+                    "padding": "12px 32px", "backgroundColor": ACCENT, "color": "var(--on-accent)",
                     "border": "none", "borderRadius": "8px", "fontSize": "15px", "fontWeight": "700",
-                    "cursor": "pointer", "boxShadow": "0 4px 16px rgba(88,166,255,0.45)",
+                    "cursor": "pointer", "boxShadow": "var(--shadow)",
                     "transition": "all 0.15s ease-in-out"
                 })
             ])
@@ -384,11 +337,6 @@ def make_plots_view():
             ])
         ]),
 
-        # Live Metrics KPI Summary Ribbon
-        html.Div(id="kpi-summary-ribbon", style={
-            "display": "flex", "flexWrap": "wrap", "gap": "12px", "marginBottom": "16px"
-        }),
-
         # Dynamic Grid Container for Plotly Charts
         html.Div(id="plots-grid-container", style={
             "display": "flex", "flexWrap": "wrap", "margin": "-8px"
@@ -399,7 +347,8 @@ def make_plots_view():
 def build_figure(
     traces_data: List[Tuple[List[float], List[Optional[float]], str, str]], # x_vals, y_vals, label, color
     title: str,
-    y_label: str = ""
+    y_label: str = "",
+    theme: str = "light"
 ) -> go.Figure:
     """Helper to build a styled Plotly figure."""
     fig = go.Figure()
@@ -442,6 +391,7 @@ def build_figure(
             line=dict(color=color, width=1.8)
         ))
 
+    palette = THEMES.get(theme, THEMES["light"])
     show_legend = len(traces_data) > 1
     axis_y_label = y_label or f"Value{unit}"
     fig.update_layout(
@@ -449,7 +399,19 @@ def build_figure(
         xaxis_title="Time (ms)",
         yaxis_title=axis_y_label,
         showlegend=show_legend,
-        legend=dict(font=dict(color=TEXT_DIM, size=11)),
+        template="plotly_dark" if theme == "dark" else "plotly_white",
+        paper_bgcolor=palette["surface"],
+        plot_bgcolor=palette["bg"],
+        font=dict(color=palette["text"], size=12),
+        title_font=dict(size=14, color=palette["text"]),
+        legend=dict(font=dict(color=palette["text-dim"], size=11)),
+        xaxis=dict(gridcolor=palette["border"], zerolinecolor=palette["border"],
+                   title_font=dict(color=palette["text-dim"]), tickfont=dict(color=palette["text-dim"])),
+        yaxis=dict(gridcolor=palette["border"], zerolinecolor=palette["border"],
+                   title_font=dict(color=palette["text-dim"]), tickfont=dict(color=palette["text-dim"])),
+        hoverlabel=dict(bgcolor=palette["surface"], bordercolor=palette["border"],
+                        font_color=palette["text"]),
+        modebar=dict(bgcolor=palette["surface"], color=palette["text-dim"], activecolor=palette["accent"]),
         uirevision=title,
         **CHART_LAYOUT
     )

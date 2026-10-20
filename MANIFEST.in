@@ -5,3 +5,4 @@ include README.md
 recursive-include secbench/utils/templates *.j2
 include monitoring_gui/config.json
 include monitoring_gui/.env.example
+recursive-include monitoring_gui/assets *.css

@@ -697,6 +697,10 @@ No `result-<analysis_id>.json` file is produced.
 
 `SecBench` features an interactive Web GUI built with Dash and Plotly to visualize AMQP metrics streams in real time.
 
+The dashboard defaults to light mode. Use the **Appearance** selector in the
+header to switch between light and dark mode; your choice is saved in your browser.
+The visualization view displays the selected charts without summary metric cards.
+
 ### Launching the Dashboard:
 1. After installing SecBench from the repository root, enter the GUI folder:
    ```bash

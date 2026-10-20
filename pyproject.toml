@@ -34,4 +34,4 @@ license-files = ["Licence.txt", "NOTICE"]
 
 [tool.setuptools.package-data]
 "secbench.utils" = ["templates/*.j2"]
-"monitoring_gui" = ["config.json", ".env.example"]
+"monitoring_gui" = ["config.json", ".env.example", "assets/*.css"]
