@@ -3,8 +3,6 @@ from typing import List, Dict, Any, Optional, Tuple
 from dash import dcc, html
 import plotly.graph_objects as go
 
-from .data_manager import resolve_csv_path
-
 # DOM styles use CSS variables; Plotly needs concrete colors from the same palette.
 THEMES = {
     "light": {
@@ -122,7 +120,7 @@ def make_header():
     ])
 
 
-def make_consumer_panel(default_amqp_url: str, default_queue: Any, default_cpus: int):
+def make_consumer_panel(default_amqp_url: str, default_queue: Any):
     if default_queue and isinstance(default_queue, str):
         initial_queues = [q.strip() for q in default_queue.split(",") if q.strip()]
     elif default_queue and isinstance(default_queue, list):

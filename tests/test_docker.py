@@ -39,7 +39,7 @@ class TestSecureDockerfileVersions:
             bm, "build_docker_image", lambda analysis_id, path: image
         )
 
-        def fake_run(current_image, output, analysis_id, timeout, env_vars):
+        def fake_run(_current_image, _output, _analysis_id, timeout, _env_vars):
             received["timeout"] = timeout
             return True, container, b"logs", {}
 
@@ -181,7 +181,7 @@ class TestSecureDockerfileVersions:
                 calls.append(("command", command, analysis_id))
                 return {"exit_status": 0}
 
-            def benchmark_script(self, *args, **kwargs):
+            def benchmark_script(self, *_args, **_kwargs):
                 raise AssertionError("script mode must not run")
 
             def load_metrics_from_csv(self):
@@ -212,15 +212,17 @@ class TestSecureDockerfileVersions:
         self, tmp_path, monkeypatch
     ):
         secbench_module = importlib.import_module("secbench.secbench")
+        received = {}
 
         class FakeSecBench:
-            def __init__(self, **kwargs):
+            def __init__(self, **_kwargs):
                 pass
 
             def benchmark_command(self, command, analysis_id=None):
+                received.update(command=command, analysis_id=analysis_id)
                 return {"exit_status": -1}
 
-            def benchmark_script(self, *args, **kwargs):
+            def benchmark_script(self, *_args, **_kwargs):
                 raise AssertionError("script mode must not run")
 
             def load_metrics_from_csv(self):
@@ -249,6 +251,7 @@ class TestSecureDockerfileVersions:
 
         secbench_module.main()
 
+        assert received == {"command": "./application", "analysis_id": "failed-inner-command"}
         metadata = json.loads(
             (results_folder / "metadata-failed-inner-command.json").read_text(
                 encoding="utf-8"
@@ -442,7 +445,7 @@ class TestDockerOperations:
         analysis_id = f"test_script_{runtime_name}_{int(time.time())}"
         (
             run_success, dockerfile_path, results_folder_path,
-            container_logs, container_metrics
+            _container_logs, container_metrics
         ) = bm.benchmark_script(
             analysis_id=analysis_id,
             language="python",
@@ -479,7 +482,7 @@ class TestDockerOperations:
         assert rows[0]["container_cpu_system_seconds"] != ""
         assert rows[0]["container_memory_current"] != ""
 
-        success, stats, meta = bm.load_docker_results(results_folder_path, analysis_id)
+        success, _stats, meta = bm.load_docker_results(results_folder_path, analysis_id)
         assert success is True
         assert "RESULT:" in meta["std_out"]
 

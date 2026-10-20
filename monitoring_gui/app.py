@@ -1,17 +1,14 @@
 import json
 import os
 import time
-from typing import List, Dict, Any
 
-from dash import Dash, dcc, html, Input, Output, State, ALL, MATCH, ctx, no_update
+from dash import Dash, dcc, html, Input, Output, State, ALL, ctx, no_update
 from dotenv import load_dotenv
-import plotly.graph_objects as go
 
 from .consumer import consumer_manager, fetch_rabbitmq_queues
 from .data_manager import (
     list_csv_files,
     inspect_csv_columns,
-    categorize_metrics,
     load_multi_csv_data,
     resolve_results_dir
 )
@@ -70,7 +67,7 @@ app.layout = html.Div(id="app-shell", style=make_app_style(), children=[
     make_header(),
 
     html.Div(style={"maxWidth": "1400px", "margin": "0 auto", "padding": "0 20px"}, children=[
-        make_consumer_panel(DEFAULT_AMQP_URL, DEFAULT_QUEUE, DEFAULT_CPUS),
+        make_consumer_panel(DEFAULT_AMQP_URL, DEFAULT_QUEUE),
         make_menu_view(csv_files, initial_csv),
         make_plots_view()
     ])
@@ -98,7 +95,7 @@ def update_theme(theme):
     ],
     prevent_initial_call=False
 )
-def handle_consumer_toggle(n_clicks, n_intervals, amqp_url, queue_name, current_options):
+def handle_consumer_toggle(n_clicks, _n_intervals, amqp_url, queue_name, _current_options):
     triggered_id = ctx.triggered_id
 
     if triggered_id == "btn-consumer-toggle" and n_clicks > 0:
@@ -198,7 +195,7 @@ def handle_consumer_toggle(n_clicks, n_intervals, amqp_url, queue_name, current_
     ],
     prevent_initial_call=True
 )
-def discover_broker_queues(n_clicks, amqp_url, current_queues):
+def discover_broker_queues(n_clicks, amqp_url, _current_queues):
     if not n_clicks:
         return no_update, no_update, no_update
 
@@ -395,7 +392,8 @@ def update_metric_categories(csv_paths):
     prevent_initial_call=True
 )
 def handle_csv_presets(
-    btn_all, btn_none, btn_cpu, btn_mem, btn_gpu, btn_io, values_list, options_list, id_list
+    _btn_all, _btn_none, _btn_cpu, _btn_mem, _btn_gpu, _btn_io,
+    values_list, options_list, id_list
 ):
     triggered_id = ctx.triggered_id
     if not triggered_id or not isinstance(triggered_id, dict):
@@ -478,7 +476,7 @@ def handle_csv_presets(
     ],
     prevent_initial_call=True
 )
-def toggle_views(n_launch, n_edit, checklist_values, checklist_ids):
+def toggle_views(_n_launch, _n_edit, checklist_values, checklist_ids):
     triggered_id = ctx.triggered_id
 
     if triggered_id == "btn-launch-plots":
@@ -525,7 +523,7 @@ def toggle_views(n_launch, n_edit, checklist_values, checklist_ids):
     ]
 )
 def update_plots(
-    n_intervals, selected_metrics, layout_mode, window_size, theme,
+    _n_intervals, selected_metrics, layout_mode, window_size, theme,
     csv_picker_value, auto_refresh, view_style
 ):
     if not view_style or view_style.get("display") == "none":
@@ -563,7 +561,7 @@ def update_plots(
     color_idx = 0
 
     if layout_mode == "separate_csv":
-        for fname, (ts, data_dict, total_rows) in multi_data.items():
+        for fname, (ts, data_dict, _total_rows) in multi_data.items():
             header_banner = html.Div(f"📁 Telemetry Source: {fname}", style={
                 "width": "100%", "color": ACCENT, "fontSize": "15px", "fontWeight": "700",
                 "padding": "12px 10px 6px 10px", "borderBottom": f"1px solid {BORDER}",
@@ -613,7 +611,7 @@ def update_plots(
 
         for m in all_selected_metrics:
             traces = []
-            for fname, (ts, data_dict, total_rows) in multi_data.items():
+            for fname, (ts, data_dict, _total_rows) in multi_data.items():
                 vals = data_dict.get(m, [])
                 if not vals:
                     continue

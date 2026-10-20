@@ -190,7 +190,7 @@ class SingleConsumerThread:
         csv_path = os.path.join(self.results_dir, f"{self.queue_name}.csv")
         os.makedirs(self.results_dir, exist_ok=True)
 
-        def callback(ch, method, properties, body):
+        def callback(ch, method, _properties, body):
             if self._stop_event.is_set():
                 ch.stop_consuming()
                 return

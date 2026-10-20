@@ -12,12 +12,12 @@ from monitoring_gui.app import app  # pylint: disable=wrong-import-position
 
 
 def find_free_port(start_port: int = 8050, max_attempts: int = 10) -> int:
-    for port in range(start_port, start_port + max_attempts):
+    for candidate_port in range(start_port, start_port + max_attempts):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            res = sock.connect_ex(('127.0.0.1', port))
+            res = sock.connect_ex(('127.0.0.1', candidate_port))
             if res != 0:  # Port is free
-                return port
+                return candidate_port
     return start_port
 
 

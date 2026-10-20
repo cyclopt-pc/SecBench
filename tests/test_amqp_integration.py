@@ -3,8 +3,6 @@
 
 import csv
 import json
-import os
-from pathlib import Path
 import subprocess
 import sys
 import time
@@ -105,7 +103,7 @@ class TestAMQPIntegration:
         # Retrieve messages
         messages = []
         for _ in range(10):
-            method_frame, header_frame, body = channel.basic_get(
+            method_frame, _header_frame, body = channel.basic_get(
                 queue=queue_name,
                 auto_ack=True,
             )

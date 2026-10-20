@@ -564,7 +564,6 @@ class DockerManager:
         """
         print(f"Collecting container metrics for container {container.name} via cgroups/proc...")
 
-        container_id = container.id
         cgroup_path, collector_health = self.resolve_container_cgroup(container)
         pid = collector_health["container_pid"]
 

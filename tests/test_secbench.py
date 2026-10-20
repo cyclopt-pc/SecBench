@@ -138,7 +138,7 @@ class TestBenchmarkCommand:
         secbench_module = importlib.import_module("secbench.secbench")
 
         class FakeMonitor:
-            def __init__(self, *args, **kwargs):
+            def __init__(self, *_args, **_kwargs):
                 pass
 
             def start(self):
@@ -157,8 +157,10 @@ class TestBenchmarkCommand:
 
             def __init__(self):
                 self.communicate_calls = 0
+                self.communicate_timeouts = []
 
             def communicate(self, timeout=None):
+                self.communicate_timeouts.append(timeout)
                 self.communicate_calls += 1
                 if self.communicate_calls == 1:
                     raise secbench_module._ContainerStopRequested
@@ -188,6 +190,7 @@ class TestBenchmarkCommand:
 
         results = bm.benchmark_command("fake-command")
 
+        assert fake_process.communicate_timeouts == [30, 1]
         assert results["exit_status"] == -1
         assert results["terminated"] is True
         assert results["std_out"] == "partial stdout\n"
@@ -378,7 +381,7 @@ class TestBenchmarkTargets:
         monitors = []
 
         class FakeMonitor:
-            def __init__(self, *args, **kwargs):
+            def __init__(self, *_args, **_kwargs):
                 self.started = False
                 self.joined = False
                 monitors.append(self)
@@ -517,7 +520,7 @@ class TestBenchmarkSystem:
         tmp_path = secbench_env["tmp_path"]
         bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
 
-        def mock_sleep(secs):
+        def mock_sleep(_secs):
             raise KeyboardInterrupt()
         monkeypatch.setattr(time, "sleep", mock_sleep)
 
@@ -529,7 +532,7 @@ class TestBenchmarkSystem:
         tmp_path = secbench_env["tmp_path"]
         bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
 
-        def mock_sleep(secs):
+        def mock_sleep(_secs):
             raise KeyboardInterrupt()
         monkeypatch.setattr(time, "sleep", mock_sleep)
 
