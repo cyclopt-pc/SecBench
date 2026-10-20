@@ -2477,7 +2477,6 @@ class SecBench(DockerManager):
         if not os.path.exists(csv_path):
             return
 
-        import csv
         with open(csv_path, 'r') as f:
             reader = csv.DictReader(f)
             rows = list(reader)

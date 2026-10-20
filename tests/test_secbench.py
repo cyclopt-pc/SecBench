@@ -1,3 +1,7 @@
+# Tests intentionally exercise internal SecBench helpers to verify validation,
+# lifecycle, and output handling.
+# pylint: disable=protected-access
+
 import pytest
 import sys
 import os
@@ -29,7 +33,9 @@ class TestInitialization:
 
         assert bm.docker_client is None
 
-    def test_docker_mode_reports_clear_error_when_daemon_is_unavailable(self, secbench_env, monkeypatch):
+    def test_docker_mode_reports_clear_error_when_daemon_is_unavailable(
+        self, secbench_env, monkeypatch
+    ):
         def docker_is_unavailable():
             raise OSError("no Docker socket")
 
@@ -215,7 +221,10 @@ class TestBenchmarkCommand:
 
     def test_timeout_kills_process(self, secbench_env, workloads_dir, capsys):
         tmp_path = secbench_env["tmp_path"]
-        bm = SecBench(interval=0.05, save_to_file=False, process_timeout=1, process_warning_timeout=1, cwd=str(tmp_path))
+        bm = SecBench(
+            interval=0.05, save_to_file=False, process_timeout=1,
+            process_warning_timeout=1, cwd=str(tmp_path)
+        )
         script_path = workloads_dir / "wait_forever.py"
         
         results = bm.benchmark_command(f"{sys.executable} {script_path}")
@@ -279,7 +288,10 @@ class TestBenchmarkCommand:
         bm = SecBench(interval=0.05, save_to_file=False, cwd=str(tmp_path))
         script_path = workloads_dir / "env_echo.py"
         
-        results = bm.benchmark_command(f"{sys.executable} {script_path}", env_vars={"MY_VAR": "test_hello", "MY_NUM": "42"})
+        results = bm.benchmark_command(
+            f"{sys.executable} {script_path}",
+            env_vars={"MY_VAR": "test_hello", "MY_NUM": "42"}
+        )
         assert results["exit_status"] == 0
         assert "MY_VAR=test_hello" in results["std_out"]
         assert "MY_NUM=42" in results["std_out"]
@@ -762,9 +774,18 @@ class TestCSVReload:
         bm2.load_metrics_from_csv(analysis_id="csv_round_trip")
         stats_reloaded = bm2.get_statistics_basic()
         
-        assert stats_reloaded["numericals"]["execution_time"] == stats_orig["numericals"]["execution_time"]
-        assert stats_reloaded["numericals"]["memory_max_rss_mb"] == stats_orig["numericals"]["memory_max_rss_mb"]
-        assert np.isclose(stats_reloaded["numericals"]["cpu_avg"], stats_orig["numericals"]["cpu_avg"], atol=1.0)
+        assert (
+            stats_reloaded["numericals"]["execution_time"]
+            == stats_orig["numericals"]["execution_time"]
+        )
+        assert (
+            stats_reloaded["numericals"]["memory_max_rss_mb"]
+            == stats_orig["numericals"]["memory_max_rss_mb"]
+        )
+        assert np.isclose(
+            stats_reloaded["numericals"]["cpu_avg"],
+            stats_orig["numericals"]["cpu_avg"], atol=1.0
+        )
 
 
 class TestLoadDockerResults:

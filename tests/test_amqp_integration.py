@@ -1,3 +1,6 @@
+# Tests intentionally use internal AMQP helpers to verify broker connections and queue expiration.
+# pylint: disable=protected-access
+
 import pytest
 import sys
 import os
@@ -17,7 +20,11 @@ class TestAMQPIntegration:
     @pytest.fixture(autouse=True)
     def setup_rabbitmq_container(self):
         # 1. Start RabbitMQ container
-        self.container_name = f"test-rabbitmq-{int(time.time())}"
+        # Pytest initializes this attribute in the autouse fixture before each test
+        # for setup and cleanup.
+        self.container_name = (  # pylint: disable=attribute-defined-outside-init
+            f"test-rabbitmq-{int(time.time())}"
+        )
         print(f"\nStarting RabbitMQ container: {self.container_name}")
         subprocess.run([
             "docker", "run", "-d",
@@ -40,14 +47,20 @@ class TestAMQPIntegration:
                 time.sleep(1.0)
 
         if not rabbitmq_started:
-            subprocess.run(["docker", "rm", "-f", self.container_name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(
+                ["docker", "rm", "-f", self.container_name],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            )
             pytest.skip("RabbitMQ failed to start in time")
 
         yield
 
         # 4. Clean up the Docker container
         print(f"Stopping RabbitMQ container: {self.container_name}")
-        subprocess.run(["docker", "rm", "-f", self.container_name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(
+            ["docker", "rm", "-f", self.container_name],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
 
     @staticmethod
     def _declare_queue(queue_name):

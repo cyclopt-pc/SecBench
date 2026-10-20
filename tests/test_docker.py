@@ -1,3 +1,7 @@
+# Tests intentionally exercise internal Docker helpers to verify runtime
+# configuration and validation.
+# pylint: disable=protected-access
+
 import pytest
 import sys
 import os
@@ -29,7 +33,7 @@ class TestSecureDockerfileVersions:
         container = object()
         received = {}
 
-        monkeypatch.setattr(bm, "_require_docker", lambda: object())
+        monkeypatch.setattr(bm, "_require_docker", object)
         monkeypatch.setattr(
             bm, "build_docker_image", lambda analysis_id, path: image
         )
@@ -435,7 +439,10 @@ class TestDockerOperations:
         
         runtime_name = execution_environment.replace("-", "_")
         analysis_id = f"test_script_{runtime_name}_{int(time.time())}"
-        run_success, dockerfile_path, results_folder_path, container_logs, container_metrics = bm.benchmark_script(
+        (
+            run_success, dockerfile_path, results_folder_path,
+            container_logs, container_metrics
+        ) = bm.benchmark_script(
             analysis_id=analysis_id,
             language="python",
             language_version="3.9-slim",

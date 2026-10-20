@@ -8,7 +8,9 @@ TIMESTAMP_KEYS = ["sample_milliseconds", "timestamp", "time", "sample_time"]
 
 
 def resolve_results_dir(override_dir: Optional[str] = None) -> List[str]:
-    """Find the configured 'results' directory strictly inside the GUI folder, respecting .env and config.json."""
+    """Find the configured 'results' directory strictly inside the GUI folder,
+    respecting .env and config.json.
+    """
     gui_dir = os.path.dirname(os.path.abspath(__file__))
     load_dotenv(os.path.join(gui_dir, ".env"), override=True)
 
@@ -55,7 +57,9 @@ def resolve_csv_path(p: str) -> Optional[str]:
 
 
 def list_csv_files() -> List[Dict[str, str]]:
-    """Lists all available CSV telemetry files inside the configured results directory (including subdirectories)."""
+    """Lists all available CSV telemetry files inside the configured results directory
+    (including subdirectories).
+    """
     dirs = resolve_results_dir()
     csv_files = []
     seen = set()
@@ -79,9 +83,14 @@ def list_csv_files() -> List[Dict[str, str]]:
 
 
 def inspect_csv_columns(csv_paths: Union[str, List[str]]) -> Dict[str, Any]:
-    """Read CSV header(s) to discover metric columns and sample data types across one or multiple files."""
+    """Read CSV header(s) to discover metric columns and sample data types across
+    one or multiple files.
+    """
     if not csv_paths:
-        return {"headers": [], "timestamp_col": None, "metric_cols": [], "categories": {}, "all_columns": []}
+        return {
+            "headers": [], "timestamp_col": None, "metric_cols": [],
+            "categories": {}, "all_columns": []
+        }
 
     paths = [csv_paths] if isinstance(csv_paths, str) else csv_paths
 
@@ -113,7 +122,11 @@ def inspect_csv_columns(csv_paths: Union[str, List[str]]) -> Dict[str, Any]:
                 clean_h = h.strip()
                 if not clean_h:
                     continue
-                if clean_h.lower() in TIMESTAMP_KEYS or "timestamp" in clean_h.lower() or "milliseconds" in clean_h.lower():
+                if (
+                    clean_h.lower() in TIMESTAMP_KEYS
+                    or "timestamp" in clean_h.lower()
+                    or "milliseconds" in clean_h.lower()
+                ):
                     timestamp_col = clean_h
                     break
 
@@ -206,7 +219,11 @@ def load_single_csv_data(
             if not reader.fieldnames:
                 return [], {m: [] for m in selected_metrics}, 0
 
-            ts_key = timestamp_col if (timestamp_col and timestamp_col in reader.fieldnames) else reader.fieldnames[0]
+            ts_key = (
+                timestamp_col
+                if (timestamp_col and timestamp_col in reader.fieldnames)
+                else reader.fieldnames[0]
+            )
 
             rows = list(reader)
             total_rows = len(rows)

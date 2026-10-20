@@ -11,7 +11,9 @@ from typing import Dict, Any, List, Optional, Union
 
 
 def check_queue_exists_amqp(amqp_url: str, candidate_queues: List[str]) -> List[Dict[str, Any]]:
-    """Passively checks via AMQP protocol which candidate queues actually exist on the online broker."""
+    """Passively checks via AMQP protocol which candidate queues actually exist
+    on the online broker.
+    """
     confirmed = []
     if not amqp_url or not candidate_queues:
         return confirmed
@@ -48,7 +50,9 @@ def check_queue_exists_amqp(amqp_url: str, candidate_queues: List[str]) -> List[
     return confirmed
 
 
-def fetch_rabbitmq_queues(amqp_url: str, candidate_queues: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+def fetch_rabbitmq_queues(
+    amqp_url: str, candidate_queues: Optional[List[str]] = None
+) -> List[Dict[str, Any]]:
     """
     Attempts to discover active queues from the online RabbitMQ broker.
     1. Queries HTTP/HTTPS Management REST API (CloudAMQP, local, and remote brokers).
@@ -313,9 +317,12 @@ class MultiQueueConsumerManager:
         self._consumers: Dict[str, SingleConsumerThread] = {}
         self._lock = threading.Lock()
 
-    def parse_queues(self, queues_input: Union[str, List[str], Dict[str, int]], default_cpus: int = 1) -> Dict[str, int]:
+    def parse_queues(
+        self, queues_input: Union[str, List[str], Dict[str, int]], default_cpus: int = 1
+    ) -> Dict[str, int]:
         """
-        Parses queue input (string, list, or dict of {queue_name: cpus}) into a dictionary of {queue_name: cpus}.
+        Parses queue input (string, list, or dict of {queue_name: cpus}) into a
+        dictionary of {queue_name: cpus}.
         """
         result = {}
         if not queues_input:
@@ -351,7 +358,10 @@ class MultiQueueConsumerManager:
         with self._lock:
             return any(c.is_running() for c in self._consumers.values())
 
-    def start_all(self, amqp_url: str, queues_input: Union[str, List[str]], default_cpus: int = 1, results_dir: str = "results"):
+    def start_all(
+        self, amqp_url: str, queues_input: Union[str, List[str]],
+        default_cpus: int = 1, results_dir: str = "results"
+    ):
         self.stop_all()
 
         queue_map = self.parse_queues(queues_input, default_cpus)
@@ -403,7 +413,10 @@ class MultiQueueConsumerManager:
         else:
             overall = "STOPPED"
 
-        error_msg = "; ".join(f"[{s['queue_name']}: {s['error']}]" for s in error_queues) if error_queues else ""
+        error_msg = (
+            "; ".join(f"[{s['queue_name']}: {s['error']}]" for s in error_queues)
+            if error_queues else ""
+        )
 
         return {
             "overall_status": overall,

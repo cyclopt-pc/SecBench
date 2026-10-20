@@ -90,12 +90,17 @@ def make_header():
                 "color": TEXT_DIM, "fontSize": "13px", "marginTop": "4px", "display": "block"
             })
         ]),
-        html.Div(style={"display": "flex", "alignItems": "center", "gap": "20px", "flexWrap": "wrap"}, children=[
+        html.Div(style={
+            "display": "flex", "alignItems": "center", "gap": "20px", "flexWrap": "wrap"
+        }, children=[
             html.Div(children=[
                 html.Span("Appearance", style={"fontSize": "12px", "color": TEXT_DIM}),
                 dcc.RadioItems(
                     id="theme-picker",
-                    options=[{"label": " Light", "value": "light"}, {"label": " Dark", "value": "dark"}],
+                    options=[
+                        {"label": " Light", "value": "light"},
+                        {"label": " Dark", "value": "dark"}
+                    ],
                     value="light",
                     persistence=True,
                     persistence_type="local",
@@ -136,9 +141,14 @@ def make_consumer_panel(default_amqp_url: str, default_queue: Any, default_cpus:
             "fontSize": "14px", "fontWeight": "600", "color": ACCENT,
             "margin": "0 0 12px 0", "textTransform": "uppercase", "letterSpacing": "0.5px"
         }),
-        html.Div(style={"display": "flex", "flexWrap": "wrap", "gap": "15px", "alignItems": "flex-end"}, children=[
+        html.Div(style={
+            "display": "flex", "flexWrap": "wrap", "gap": "15px", "alignItems": "flex-end"
+        }, children=[
             html.Div(style={"flex": "2", "minWidth": "240px"}, children=[
-                html.Label("AMQP Connection URL", style={"color": TEXT_DIM, "fontSize": "12px", "marginBottom": "4px", "display": "block"}),
+                html.Label("AMQP Connection URL", style={
+                    "color": TEXT_DIM, "fontSize": "12px",
+                    "marginBottom": "4px", "display": "block"
+                }),
                 dcc.Input(
                     id="amqp-url-input",
                     type="text",
@@ -146,12 +156,16 @@ def make_consumer_panel(default_amqp_url: str, default_queue: Any, default_cpus:
                     placeholder="amqp://guest:guest@localhost:5672/",
                     style={
                         "width": "100%", "padding": "8px 12px", "backgroundColor": BG,
-                        "color": TEXT, "border": f"1px solid {BORDER}", "borderRadius": "6px", "fontSize": "13px"
+                        "color": TEXT, "border": f"1px solid {BORDER}",
+                        "borderRadius": "6px", "fontSize": "13px"
                     }
                 )
             ]),
             html.Div(style={"flex": "3", "minWidth": "300px"}, children=[
-                html.Label("Select SecBench Experiment Queue(s)", style={"color": TEXT_DIM, "fontSize": "12px", "marginBottom": "4px", "display": "block"}),
+                html.Label("Select SecBench Experiment Queue(s)", style={
+                    "color": TEXT_DIM, "fontSize": "12px",
+                    "marginBottom": "4px", "display": "block"
+                }),
                 dcc.Dropdown(
                     id="queue-name-dropdown",
                     options=initial_opts,
@@ -165,11 +179,15 @@ def make_consumer_panel(default_amqp_url: str, default_queue: Any, default_cpus:
                 )
             ]),
             html.Div(children=[
-                html.Button("🔍 Discover Broker Queues", id="btn-discover-queues", n_clicks=0, style={
-                    "padding": "9px 16px", "backgroundColor": BG, "color": ACCENT,
-                    "border": f"1px solid {ACCENT}", "borderRadius": "6px", "fontWeight": "600",
-                    "cursor": "pointer", "fontSize": "13px", "marginRight": "8px"
-                }),
+                html.Button(
+                    "🔍 Discover Broker Queues", id="btn-discover-queues", n_clicks=0,
+                    style={
+                        "padding": "9px 16px", "backgroundColor": BG, "color": ACCENT,
+                        "border": f"1px solid {ACCENT}", "borderRadius": "6px",
+                        "fontWeight": "600", "cursor": "pointer", "fontSize": "13px",
+                        "marginRight": "8px"
+                    }
+                ),
                 html.Button("Start Consumer(s)", id="btn-consumer-toggle", n_clicks=0, style={
                     "padding": "9px 20px", "backgroundColor": ACCENT_GREEN, "color": "#ffffff",
                     "border": "none", "borderRadius": "6px", "fontWeight": "600",
@@ -177,7 +195,9 @@ def make_consumer_panel(default_amqp_url: str, default_queue: Any, default_cpus:
                 })
             ]),
         ]),
-        html.Div(id="consumer-info-banner", style={"marginTop": "10px", "fontSize": "12px", "color": TEXT_DIM})
+        html.Div(id="consumer-info-banner", style={
+            "marginTop": "10px", "fontSize": "12px", "color": TEXT_DIM
+        })
     ])
 
 
@@ -196,7 +216,10 @@ def make_menu_view(csv_options: List[Dict[str, str]], initial_csv: Optional[str]
             "marginBottom": "24px",
             "boxShadow": "var(--shadow)"
         }, children=[
-            html.Div(style={"display": "flex", "alignItems": "center", "justifyContent": "space-between", "flexWrap": "wrap", "gap": "12px", "marginBottom": "16px"}, children=[
+            html.Div(style={
+                "display": "flex", "alignItems": "center", "justifyContent": "space-between",
+                "flexWrap": "wrap", "gap": "12px", "marginBottom": "16px"
+            }, children=[
                 html.H2("Step 1: Select Telemetry Sources & Metrics", style={
                     "margin": "0", "fontSize": "18px", "fontWeight": "600", "color": TEXT
                 }),
@@ -205,11 +228,23 @@ def make_menu_view(csv_options: List[Dict[str, str]], initial_csv: Optional[str]
                     "backgroundColor": BG, "color": ACCENT, "border": f"1px solid {BORDER}"
                 })
             ]),
-            html.P("Select one or MORE target CSV data files or active queue streams. You can select multiple sources to view and compare telemetry side-by-side on the same plots.", style={
-                "color": TEXT_DIM, "fontSize": "13px", "marginBottom": "20px", "lineHeight": "1.5"
-            }),
+            html.P(
+                "Select one or MORE target CSV data files or active queue streams. "
+                "You can select multiple sources to view and compare telemetry "
+                "side-by-side on the same plots.",
+                style={
+                    "color": TEXT_DIM, "fontSize": "13px",
+                    "marginBottom": "20px", "lineHeight": "1.5"
+                }
+            ),
             
-            html.Label("Target Telemetry Source(s) (Select 1 or More CSV / Queue Files):", style={"fontWeight": "600", "color": TEXT, "fontSize": "13px", "marginBottom": "6px", "display": "block"}),
+            html.Label(
+                "Target Telemetry Source(s) (Select 1 or More CSV / Queue Files):",
+                style={
+                    "fontWeight": "600", "color": TEXT, "fontSize": "13px",
+                    "marginBottom": "6px", "display": "block"
+                }
+            ),
             dcc.Dropdown(
                 id="csv-picker",
                 options=csv_options,
@@ -229,25 +264,44 @@ def make_menu_view(csv_options: List[Dict[str, str]], initial_csv: Optional[str]
 
             # Visualization Settings Card
             html.Div(style={
-                "backgroundColor": BG, "borderRadius": "8px", "border": f"1px solid {BORDER}", "padding": "16px", "marginBottom": "24px"
+                "backgroundColor": BG, "borderRadius": "8px", "border": f"1px solid {BORDER}",
+                "padding": "16px", "marginBottom": "24px"
             }, children=[
-                html.H4("Display & Layout Options", style={"margin": "0 0 12px 0", "fontSize": "13px", "color": ACCENT, "textTransform": "uppercase"}),
+                html.H4("Display & Layout Options", style={
+                    "margin": "0 0 12px 0", "fontSize": "13px", "color": ACCENT,
+                    "textTransform": "uppercase"
+                }),
                 html.Div(style={"display": "flex", "flexWrap": "wrap", "gap": "20px"}, children=[
                     html.Div([
-                        html.Label("Chart Organization:", style={"fontSize": "12px", "color": TEXT_DIM, "display": "block", "marginBottom": "4px"}),
+                        html.Label("Chart Organization:", style={
+                            "fontSize": "12px", "color": TEXT_DIM,
+                            "display": "block", "marginBottom": "4px"
+                        }),
                         dcc.RadioItems(
                             id="layout-mode",
                             options=[
-                                {"label": " Overlaid on Same Chart (per metric)", "value": "separate"},
-                                {"label": " Separate Charts per CSV / Source", "value": "separate_csv"}
+                                {
+                                    "label": " Overlaid on Same Chart (per metric)",
+                                    "value": "separate"
+                                },
+                                {
+                                    "label": " Separate Charts per CSV / Source",
+                                    "value": "separate_csv"
+                                }
                             ],
                             value="separate",
                             inputStyle={"marginRight": "6px"},
-                            labelStyle={"display": "inline-block", "marginRight": "15px", "fontSize": "13px", "color": TEXT}
+                            labelStyle={
+                                "display": "inline-block", "marginRight": "15px",
+                                "fontSize": "13px", "color": TEXT
+                            }
                         )
                     ]),
                     html.Div([
-                        html.Label("Live Window (Points):", style={"fontSize": "12px", "color": TEXT_DIM, "display": "block", "marginBottom": "4px"}),
+                        html.Label("Live Window (Points):", style={
+                            "fontSize": "12px", "color": TEXT_DIM,
+                            "display": "block", "marginBottom": "4px"
+                        }),
                         dcc.Dropdown(
                             id="window-size-picker",
                             options=[
@@ -258,11 +312,17 @@ def make_menu_view(csv_options: List[Dict[str, str]], initial_csv: Optional[str]
                             ],
                             value=500,
                             clearable=False,
-                            style={"width": "220px", "backgroundColor": SURFACE, "color": TEXT, "fontSize": "13px"}
+                            style={
+                                "width": "220px", "backgroundColor": SURFACE,
+                                "color": TEXT, "fontSize": "13px"
+                            }
                         )
                     ]),
                     html.Div([
-                        html.Label("Refresh Interval (ms):", style={"fontSize": "12px", "color": TEXT_DIM, "display": "block", "marginBottom": "4px"}),
+                        html.Label("Refresh Interval (ms):", style={
+                            "fontSize": "12px", "color": TEXT_DIM,
+                            "display": "block", "marginBottom": "4px"
+                        }),
                         dcc.Dropdown(
                             id="refresh-interval-picker",
                             options=[
@@ -274,7 +334,10 @@ def make_menu_view(csv_options: List[Dict[str, str]], initial_csv: Optional[str]
                             ],
                             value=2000,
                             clearable=False,
-                            style={"width": "220px", "backgroundColor": SURFACE, "color": TEXT, "fontSize": "13px"}
+                            style={
+                                "width": "220px", "backgroundColor": SURFACE,
+                                "color": TEXT, "fontSize": "13px"
+                            }
                         )
                     ])
                 ])
@@ -282,12 +345,15 @@ def make_menu_view(csv_options: List[Dict[str, str]], initial_csv: Optional[str]
 
             # Launch Button
             html.Div(style={"textAlign": "center"}, children=[
-                html.Button("🚀 Start Real-Time Visualization", id="btn-launch-plots", n_clicks=0, style={
-                    "padding": "12px 32px", "backgroundColor": ACCENT, "color": "var(--on-accent)",
-                    "border": "none", "borderRadius": "8px", "fontSize": "15px", "fontWeight": "700",
-                    "cursor": "pointer", "boxShadow": "var(--shadow)",
-                    "transition": "all 0.15s ease-in-out"
-                })
+                html.Button(
+                    "🚀 Start Real-Time Visualization", id="btn-launch-plots", n_clicks=0,
+                    style={
+                        "padding": "12px 32px", "backgroundColor": ACCENT,
+                        "color": "var(--on-accent)", "border": "none", "borderRadius": "8px",
+                        "fontSize": "15px", "fontWeight": "700", "cursor": "pointer",
+                        "boxShadow": "var(--shadow)", "transition": "all 0.15s ease-in-out"
+                    }
+                )
             ])
         ])
     ])
@@ -323,7 +389,9 @@ def make_plots_view():
                     "border": f"1px solid {ACCENT}", "borderRadius": "6px", "fontSize": "13px",
                     "fontWeight": "600", "cursor": "pointer"
                 }),
-                html.Span(id="active-file-indicator", style={"fontSize": "13px", "color": TEXT_DIM, "fontWeight": "500"})
+                html.Span(id="active-file-indicator", style={
+                    "fontSize": "13px", "color": TEXT_DIM, "fontWeight": "500"
+                })
             ]),
             html.Div(style={"display": "flex", "alignItems": "center", "gap": "15px"}, children=[
                 html.Span(id="total-samples-count", style={"fontSize": "12px", "color": TEXT_DIM}),
@@ -345,7 +413,8 @@ def make_plots_view():
 
 
 def build_figure(
-    traces_data: List[Tuple[List[float], List[Optional[float]], str, str]], # x_vals, y_vals, label, color
+    # Each trace contains x_vals, y_vals, label, and color.
+    traces_data: List[Tuple[List[float], List[Optional[float]], str, str]],
     title: str,
     y_label: str = "",
     theme: str = "light"
@@ -355,9 +424,14 @@ def build_figure(
 
     # Determine if this is a byte-based metric
     name_lower = title.lower()
-    byte_keywords = ["bytes", "rss", "uss", "vms", "shared", "text", "lib", "data", "dirty", "pss", "swap", "cache", "usage", "limit", "memory", "buffers", "available", "free", "cached"]
+    byte_keywords = [
+        "bytes", "rss", "uss", "vms", "shared", "text", "lib", "data", "dirty", "pss",
+        "swap", "cache", "usage", "limit", "memory", "buffers", "available", "free", "cached"
+    ]
     exclude_keywords = ["percent", "rate", "ops", "count", "pgfault", "pgmajfault", "pids"]
-    is_bytes = any(k in name_lower for k in byte_keywords) and not any(e in name_lower for e in exclude_keywords)
+    is_bytes = any(k in name_lower for k in byte_keywords) and not any(
+        e in name_lower for e in exclude_keywords
+    )
 
     # Find global max to determine scaling
     max_val = 0.0
@@ -379,7 +453,9 @@ def build_figure(
             unit = " (Bytes)"
 
     for x_values, y_values, label, color in traces_data:
-        filtered_pairs = [(x, y / scale_factor) for x, y in zip(x_values, y_values) if y is not None]
+        filtered_pairs = [
+            (x, y / scale_factor) for x, y in zip(x_values, y_values) if y is not None
+        ]
         if not filtered_pairs:
             continue
         fx, fy = zip(*filtered_pairs)
@@ -405,13 +481,19 @@ def build_figure(
         font=dict(color=palette["text"], size=12),
         title_font=dict(size=14, color=palette["text"]),
         legend=dict(font=dict(color=palette["text-dim"], size=11)),
-        xaxis=dict(gridcolor=palette["border"], zerolinecolor=palette["border"],
-                   title_font=dict(color=palette["text-dim"]), tickfont=dict(color=palette["text-dim"])),
-        yaxis=dict(gridcolor=palette["border"], zerolinecolor=palette["border"],
-                   title_font=dict(color=palette["text-dim"]), tickfont=dict(color=palette["text-dim"])),
+        xaxis=dict(
+            gridcolor=palette["border"], zerolinecolor=palette["border"],
+            title_font=dict(color=palette["text-dim"]), tickfont=dict(color=palette["text-dim"])
+        ),
+        yaxis=dict(
+            gridcolor=palette["border"], zerolinecolor=palette["border"],
+            title_font=dict(color=palette["text-dim"]), tickfont=dict(color=palette["text-dim"])
+        ),
         hoverlabel=dict(bgcolor=palette["surface"], bordercolor=palette["border"],
                         font_color=palette["text"]),
-        modebar=dict(bgcolor=palette["surface"], color=palette["text-dim"], activecolor=palette["accent"]),
+        modebar=dict(
+            bgcolor=palette["surface"], color=palette["text-dim"], activecolor=palette["accent"]
+        ),
         uirevision=title,
         **CHART_LAYOUT
     )

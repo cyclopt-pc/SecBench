@@ -1,5 +1,8 @@
 """Tests for independent process-target filtering."""
 
+# Tests intentionally call the internal PID filter to verify parent-child deduplication and process races.
+# pylint: disable=protected-access
+
 from secbench.secbench import SecBench
 
 

@@ -15,7 +15,8 @@ from .data_manager import (
     resolve_results_dir
 )
 from .layouts import (
-    BG, SURFACE, SURFACE_HOVER, BORDER, TEXT, TEXT_DIM, ACCENT, ACCENT_GREEN, ACCENT_RED, ACCENT_WARN,
+    BG, SURFACE, SURFACE_HOVER, BORDER, TEXT, TEXT_DIM,
+    ACCENT, ACCENT_GREEN, ACCENT_RED, ACCENT_WARN,
     GRAPH_CONFIG, make_header, make_consumer_panel, make_menu_view, make_plots_view,
     make_card_style, build_figure, make_app_style
 )
@@ -33,7 +34,9 @@ try:
 except Exception:
     config = {}
 
-DEFAULT_AMQP_URL = os.environ.get("AMQP_URL") or config.get("amqp_url", "amqp://guest:guest@localhost:5672/")
+DEFAULT_AMQP_URL = os.environ.get("AMQP_URL") or config.get(
+    "amqp_url", "amqp://guest:guest@localhost:5672/"
+)
 DEFAULT_QUEUE = config.get("default_queue", None)
 DEFAULT_CPUS = config.get("available_cpus", 2)
 REFRESH_INTERVAL = config.get("refresh_interval_ms", 2000)
@@ -125,9 +128,13 @@ def handle_consumer_toggle(n_clicks, n_intervals, amqp_url, queue_name, current_
         btn_text = "Stop Consumer(s)"
         btn_style = {
             "padding": "9px 20px", "backgroundColor": ACCENT_RED, "color": "#ffffff",
-            "border": "none", "borderRadius": "6px", "fontWeight": "600", "cursor": "pointer", "fontSize": "13px"
+            "border": "none", "borderRadius": "6px", "fontWeight": "600",
+            "cursor": "pointer", "fontSize": "13px"
         }
-        q_summary = ", ".join(f"{d['queue_name']} → results/{d['queue_name']}.csv ({d['message_count']} msgs)" for d in details if d['status'] == 'RUNNING')
+        q_summary = ", ".join(
+            f"{d['queue_name']} → results/{d['queue_name']}.csv ({d['message_count']} msgs)"
+            for d in details if d['status'] == 'RUNNING'
+        )
         badge = html.Span(f"● Consumers ({len(details)}): RUNNING ({count} msgs)", style={
             "padding": "6px 14px", "borderRadius": "20px", "fontSize": "12px",
             "fontWeight": "600", "backgroundColor": "rgba(63,185,80,0.15)", "color": ACCENT_GREEN,
@@ -138,7 +145,8 @@ def handle_consumer_toggle(n_clicks, n_intervals, amqp_url, queue_name, current_
         btn_text = "Connecting..."
         btn_style = {
             "padding": "9px 20px", "backgroundColor": ACCENT, "color": "var(--on-accent)",
-            "border": "none", "borderRadius": "6px", "fontWeight": "600", "cursor": "pointer", "fontSize": "13px"
+            "border": "none", "borderRadius": "6px", "fontWeight": "600",
+            "cursor": "pointer", "fontSize": "13px"
         }
         badge = html.Span("Consumers: CONNECTING...", style={
             "padding": "6px 14px", "borderRadius": "20px", "fontSize": "12px",
@@ -151,7 +159,8 @@ def handle_consumer_toggle(n_clicks, n_intervals, amqp_url, queue_name, current_
         btn_text = "Retry Consumer(s)"
         btn_style = {
             "padding": "9px 20px", "backgroundColor": ACCENT_RED, "color": "#ffffff",
-            "border": "none", "borderRadius": "6px", "fontWeight": "600", "cursor": "pointer", "fontSize": "13px"
+            "border": "none", "borderRadius": "6px", "fontWeight": "600",
+            "cursor": "pointer", "fontSize": "13px"
         }
         badge = html.Span(f"Consumer: ERROR", style={
             "padding": "6px 14px", "borderRadius": "20px", "fontSize": "12px",
@@ -163,7 +172,8 @@ def handle_consumer_toggle(n_clicks, n_intervals, amqp_url, queue_name, current_
         btn_text = "Start Consumer(s)"
         btn_style = {
             "padding": "9px 20px", "backgroundColor": ACCENT_GREEN, "color": "#ffffff",
-            "border": "none", "borderRadius": "6px", "fontWeight": "600", "cursor": "pointer", "fontSize": "13px"
+            "border": "none", "borderRadius": "6px", "fontWeight": "600",
+            "cursor": "pointer", "fontSize": "13px"
         }
         badge = html.Span("Consumer: STOPPED", style={
             "padding": "6px 14px", "borderRadius": "20px", "fontSize": "12px",
@@ -202,19 +212,30 @@ def discover_broker_queues(n_clicks, amqp_url, current_queues):
         if f["filename"].startswith("secbench-")
     })
 
-    discovered = fetch_rabbitmq_queues(amqp_url or DEFAULT_AMQP_URL, candidate_queues=candidate_queues)
+    discovered = fetch_rabbitmq_queues(
+        amqp_url or DEFAULT_AMQP_URL, candidate_queues=candidate_queues
+    )
     discovered = [
         queue for queue in discovered
         if queue.get("name", "").startswith("secbench-")
     ]
 
     if discovered:
-        opts = [{"label": f"{q['name']} ({q.get('messages', 0)} msgs on broker)", "value": q["name"]} for q in discovered]
+        opts = [
+            {"label": f"{q['name']} ({q.get('messages', 0)} msgs on broker)", "value": q["name"]}
+            for q in discovered
+        ]
         vals = [q["name"] for q in discovered]
-        info = html.Span(f"🔍 Discovered {len(discovered)} active queue(s) online on broker: {', '.join(vals)}", style={"color": ACCENT_GREEN})
+        info = html.Span(
+            f"🔍 Discovered {len(discovered)} active queue(s) online on broker: {', '.join(vals)}",
+            style={"color": ACCENT_GREEN}
+        )
         return opts, vals, info
     else:
-        info = html.Span("No active queues found on the online RabbitMQ broker (or broker API unavailable).", style={"color": ACCENT_WARN})
+        info = html.Span(
+            "No active queues found on the online RabbitMQ broker (or broker API unavailable).",
+            style={"color": ACCENT_WARN}
+        )
         return no_update, no_update, info
 
 
@@ -238,7 +259,10 @@ def update_refresh_interval(interval_ms):
 )
 def update_metric_categories(csv_paths):
     if not csv_paths:
-        return html.Div("No CSV files or telemetry streams selected.", style={"color": ACCENT_RED, "padding": "10px"})
+        return html.Div(
+            "No CSV files or telemetry streams selected.",
+            style={"color": ACCENT_RED, "padding": "10px"}
+        )
 
     paths = [csv_paths] if isinstance(csv_paths, str) else csv_paths
     csv_sections = []
@@ -270,40 +294,85 @@ def update_metric_categories(csv_paths):
                 "backgroundColor": BG, "borderRadius": "8px", "border": f"1px solid {BORDER}",
                 "padding": "14px", "flex": "1 1 280px", "minWidth": "250px"
             }, children=[
-                html.Div(style={"display": "flex", "justifyContent": "space-between", "alignItems": "center", "marginBottom": "10px"}, children=[
-                    html.H4(cat_name, style={"margin": "0", "fontSize": "13px", "fontWeight": "600", "color": ACCENT}),
+                html.Div(style={
+                    "display": "flex", "justifyContent": "space-between",
+                    "alignItems": "center", "marginBottom": "10px"
+                }, children=[
+                    html.H4(cat_name, style={
+                        "margin": "0", "fontSize": "13px", "fontWeight": "600", "color": ACCENT
+                    }),
                     html.Span(f"{len(metrics)} cols", style={"fontSize": "11px", "color": TEXT_DIM})
                 ]),
-                html.Div(checklist, style={"maxHeight": "200px", "overflowY": "auto", "paddingRight": "5px"})
+                html.Div(checklist, style={
+                    "maxHeight": "200px", "overflowY": "auto", "paddingRight": "5px"
+                })
             ])
             category_cards.append(card)
 
         # Per-CSV Preset Buttons Bar
-        preset_bar = html.Div(style={"display": "flex", "gap": "8px", "marginBottom": "14px", "flexWrap": "wrap", "alignItems": "center"}, children=[
-            html.Span("Quick Presets for this CSV:", style={"fontSize": "12px", "color": TEXT_DIM, "fontWeight": "600", "marginRight": "4px"}),
-            html.Button("Select All", id={"type": "btn-csv-select-all", "index": csv_path}, n_clicks=0, className="csv-preset-btn"),
-            html.Button("Deselect All", id={"type": "btn-csv-deselect-all", "index": csv_path}, n_clicks=0, className="csv-preset-btn"),
-            html.Button("CPU Metrics", id={"type": "btn-csv-preset-cpu", "index": csv_path}, n_clicks=0, className="csv-preset-btn"),
-            html.Button("Memory Metrics", id={"type": "btn-csv-preset-mem", "index": csv_path}, n_clicks=0, className="csv-preset-btn"),
-            html.Button("GPU Metrics", id={"type": "btn-csv-preset-gpu", "index": csv_path}, n_clicks=0, className="csv-preset-btn"),
-            html.Button("Storage & Net", id={"type": "btn-csv-preset-io", "index": csv_path}, n_clicks=0, className="csv-preset-btn"),
+        preset_bar = html.Div(style={
+            "display": "flex", "gap": "8px", "marginBottom": "14px",
+            "flexWrap": "wrap", "alignItems": "center"
+        }, children=[
+            html.Span("Quick Presets for this CSV:", style={
+                "fontSize": "12px", "color": TEXT_DIM, "fontWeight": "600", "marginRight": "4px"
+            }),
+            html.Button(
+                "Select All", id={"type": "btn-csv-select-all", "index": csv_path},
+                n_clicks=0, className="csv-preset-btn"
+            ),
+            html.Button(
+                "Deselect All", id={"type": "btn-csv-deselect-all", "index": csv_path},
+                n_clicks=0, className="csv-preset-btn"
+            ),
+            html.Button(
+                "CPU Metrics", id={"type": "btn-csv-preset-cpu", "index": csv_path},
+                n_clicks=0, className="csv-preset-btn"
+            ),
+            html.Button(
+                "Memory Metrics", id={"type": "btn-csv-preset-mem", "index": csv_path},
+                n_clicks=0, className="csv-preset-btn"
+            ),
+            html.Button(
+                "GPU Metrics", id={"type": "btn-csv-preset-gpu", "index": csv_path},
+                n_clicks=0, className="csv-preset-btn"
+            ),
+            html.Button(
+                "Storage & Net", id={"type": "btn-csv-preset-io", "index": csv_path},
+                n_clicks=0, className="csv-preset-btn"
+            ),
         ])
 
         section = html.Div(style={
             "backgroundColor": SURFACE, "borderRadius": "10px", "border": f"1px solid {BORDER}",
             "padding": "16px", "marginBottom": "16px"
         }, children=[
-            html.Div(style={"display": "flex", "alignItems": "center", "justifyContent": "space-between", "marginBottom": "12px", "borderBottom": f"1px solid {BORDER}", "paddingBottom": "8px"}, children=[
-                html.Span(f"📁 Telemetry Source: {fname}", style={"fontWeight": "700", "fontSize": "14px", "color": ACCENT}),
-                html.Span(f"{len(info['all_columns'])} total metrics discovered", style={"fontSize": "12px", "color": TEXT_DIM})
+            html.Div(style={
+                "display": "flex", "alignItems": "center", "justifyContent": "space-between",
+                "marginBottom": "12px", "borderBottom": f"1px solid {BORDER}",
+                "paddingBottom": "8px"
+            }, children=[
+                html.Span(f"📁 Telemetry Source: {fname}", style={
+                    "fontWeight": "700", "fontSize": "14px", "color": ACCENT
+                }),
+                html.Span(
+                    f"{len(info['all_columns'])} total metrics discovered",
+                    style={"fontSize": "12px", "color": TEXT_DIM}
+                )
             ]),
             preset_bar,
-            html.Div(style={"display": "flex", "flexWrap": "wrap", "gap": "12px"}, children=category_cards)
+            html.Div(
+                style={"display": "flex", "flexWrap": "wrap", "gap": "12px"},
+                children=category_cards
+            )
         ])
         csv_sections.append(section)
 
     if not csv_sections:
-        return html.Div("No numerical metrics found in selected CSV files.", style={"color": TEXT_DIM, "padding": "10px"})
+        return html.Div(
+            "No numerical metrics found in selected CSV files.",
+            style={"color": TEXT_DIM, "padding": "10px"}
+        )
 
     return html.Div(csv_sections)
 
@@ -326,7 +395,9 @@ def update_metric_categories(csv_paths):
     ],
     prevent_initial_call=True
 )
-def handle_csv_presets(btn_all, btn_none, btn_cpu, btn_mem, btn_gpu, btn_io, values_list, options_list, id_list):
+def handle_csv_presets(
+    btn_all, btn_none, btn_cpu, btn_mem, btn_gpu, btn_io, values_list, options_list, id_list
+):
     triggered_id = ctx.triggered_id
     if not triggered_id or not isinstance(triggered_id, dict):
         return [no_update] * len(id_list)
@@ -454,7 +525,10 @@ def toggle_views(n_launch, n_edit, checklist_values, checklist_ids):
         State("plots-view-container", "style")
     ]
 )
-def update_plots(n_intervals, selected_metrics, layout_mode, window_size, theme, csv_picker_value, auto_refresh, view_style):
+def update_plots(
+    n_intervals, selected_metrics, layout_mode, window_size, theme,
+    csv_picker_value, auto_refresh, view_style
+):
     if not view_style or view_style.get("display") == "none":
         return no_update, no_update, no_update
 
@@ -463,8 +537,10 @@ def update_plots(n_intervals, selected_metrics, layout_mode, window_size, theme,
         return no_update, no_update, no_update
 
     if not csv_picker_value or not selected_metrics:
-        empty_msg = html.Div("No telemetry sources or metrics selected. Click 'Edit Metrics' to select metrics.",
-                             style={"color": TEXT_DIM, "padding": "20px", "textAlign": "center", "width": "100%"})
+        empty_msg = html.Div(
+            "No telemetry sources or metrics selected. Click 'Edit Metrics' to select metrics.",
+            style={"color": TEXT_DIM, "padding": "20px", "textAlign": "center", "width": "100%"}
+        )
         return empty_msg, "0 Samples", "Sources: None"
 
     csv_paths = [csv_picker_value] if isinstance(csv_picker_value, str) else csv_picker_value
@@ -475,7 +551,9 @@ def update_plots(n_intervals, selected_metrics, layout_mode, window_size, theme,
     multi_data = load_multi_csv_data(csv_paths, ts_col, selected_metrics, window=window)
 
     active_filenames = [os.path.basename(p) for p in csv_paths]
-    active_indicator = f"Monitoring Sources ({len(active_filenames)}): " + ", ".join(active_filenames)
+    active_indicator = (
+        f"Monitoring Sources ({len(active_filenames)}): " + ", ".join(active_filenames)
+    )
 
     total_samples = sum(t[2] for t in multi_data.values())
     samples_count = f"Total Samples: {total_samples:,}"
@@ -489,13 +567,17 @@ def update_plots(n_intervals, selected_metrics, layout_mode, window_size, theme,
         for fname, (ts, data_dict, total_rows) in multi_data.items():
             header_banner = html.Div(f"📁 Telemetry Source: {fname}", style={
                 "width": "100%", "color": ACCENT, "fontSize": "15px", "fontWeight": "700",
-                "padding": "12px 10px 6px 10px", "borderBottom": f"1px solid {BORDER}", "margin": "16px 0 10px 0"
+                "padding": "12px 10px 6px 10px", "borderBottom": f"1px solid {BORDER}",
+                "margin": "16px 0 10px 0"
             })
             chart_cards.append(header_banner)
 
             chosen_metrics_for_file = list(data_dict.keys())
             if not chosen_metrics_for_file:
-                chart_cards.append(html.Div(f"No metrics selected for {fname}.", style={"color": TEXT_DIM, "padding": "10px"}))
+                chart_cards.append(html.Div(
+                    f"No metrics selected for {fname}.",
+                    style={"color": TEXT_DIM, "padding": "10px"}
+                ))
                 continue
 
             for m in chosen_metrics_for_file:
@@ -506,11 +588,17 @@ def update_plots(n_intervals, selected_metrics, layout_mode, window_size, theme,
                 color_idx += 1
 
                 clean_title = f"{m.replace('_', ' ').title()}"
-                fig = build_figure([(ts, vals, clean_title, color)], title=f"{clean_title} ({fname})", theme=theme)
+                fig = build_figure(
+                    [(ts, vals, clean_title, color)],
+                    title=f"{clean_title} ({fname})", theme=theme
+                )
 
                 graph_id = f"graph-{fname.replace('.', '_')}-{m.replace('.', '_')}"
                 card = html.Div(style=make_card_style(flex_basis="48%"), children=[
-                    dcc.Graph(id=graph_id, figure=fig, config=GRAPH_CONFIG, style={"width": "100%", "height": "100%"})
+                    dcc.Graph(
+                        id=graph_id, figure=fig, config=GRAPH_CONFIG,
+                        style={"width": "100%", "height": "100%"}
+                    )
                 ])
                 chart_cards.append(card)
     else:
@@ -532,7 +620,10 @@ def update_plots(n_intervals, selected_metrics, layout_mode, window_size, theme,
                     continue
                 color = color_palette[color_idx % len(color_palette)]
                 color_idx += 1
-                label = f"{fname.replace('.csv', '')}" if len(multi_data) > 1 else m.replace("_", " ").title()
+                label = (
+                    f"{fname.replace('.csv', '')}"
+                    if len(multi_data) > 1 else m.replace("_", " ").title()
+                )
                 traces.append((ts, vals, label, color))
 
             if traces:
@@ -540,7 +631,10 @@ def update_plots(n_intervals, selected_metrics, layout_mode, window_size, theme,
                 fig = build_figure(traces, title=clean_title, theme=theme)
                 graph_id = f"graph-{m.replace('.', '_')}"
                 card = html.Div(style=make_card_style(flex_basis="48%"), children=[
-                    dcc.Graph(id=graph_id, figure=fig, config=GRAPH_CONFIG, style={"width": "100%", "height": "100%"})
+                    dcc.Graph(
+                        id=graph_id, figure=fig, config=GRAPH_CONFIG,
+                        style={"width": "100%", "height": "100%"}
+                    )
                 ])
                 chart_cards.append(card)
 

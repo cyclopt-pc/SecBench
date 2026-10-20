@@ -1,4 +1,7 @@
-# pylint: disable=line-too-long
+# Docker orchestration, telemetry, and result export currently share this module.
+# Suppress the size warning until these responsibilities are separated.
+# TODO: Extract telemetry collection and result export into dedicated modules.
+# pylint: disable=line-too-long, too-many-lines
 """
 Docker Container Management for Performance Benchmarking
 

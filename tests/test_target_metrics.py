@@ -1,5 +1,9 @@
 """Focused tests for cgroup naming and the combined-target result schema."""
 
+# Tests intentionally exercise internal metric helpers to verify aggregation,
+# availability, and CSV round trips.
+# pylint: disable=protected-access
+
 from collections import deque
 import csv
 from io import StringIO
@@ -715,7 +719,10 @@ def test_target_statistics_are_added_only_when_samples_exist(tmp_path):
     benchmark._add_target_statistics(statistics)
 
     assert statistics["timeseries"]["container_metrics"][0]["memory_current"] == 2 * 1024 * 1024
-    assert statistics["timeseries"]["aggregated_metrics"][0]["memory_total_estimate"] == 3 * 1024 * 1024
+    assert (
+        statistics["timeseries"]["aggregated_metrics"][0]["memory_total_estimate"]
+        == 3 * 1024 * 1024
+    )
     assert statistics["numericals"]["container_memory_max_current_mb"] == 2.0
     assert statistics["numericals"]["aggregated_memory_max_total_estimate_mb"] == 3.0
 
