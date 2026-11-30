@@ -16,6 +16,7 @@ Output Formats: Raw data, Statistics, Metadata, Visualizations
 from collections import deque
 import multiprocessing
 import shutil
+import tempfile
 import threading
 import sys
 import os
@@ -55,6 +56,9 @@ else:
     from .utils.system_metrics import sample_host_metrics
 
 load_dotenv(dotenv_path=os.path.join(os.path.dirname(__file__), '.env'), override=True)
+
+# SecBench's own files, copied into every Docker/gVisor build context.
+PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
 class _ContainerStopRequested(Exception):
@@ -108,7 +112,7 @@ class SecBench(DockerManager):
     )
 
     def __init__(self, interval=0.1, cwd='.', ishost=True, execution_environment='host',
-                 root_folder_path='.', process_timeout=3600, process_warning_timeout=1200,
+                 process_timeout=3600, process_warning_timeout=1200,
                  cpu_limit=4, mem_limit='8g', exclude_non_aggregated=False,
                  save_to_file=True, streaming_mode=False) -> None:
         self.execution_environment = execution_environment
@@ -139,7 +143,7 @@ class SecBench(DockerManager):
 
         # Store Docker configuration without connecting to the daemon.  Host-only
         # modes must work on systems where Docker is not installed or running.
-        super().__init__(root_folder_path, execution_environment, cpu_limit, mem_limit)
+        super().__init__(execution_environment, cpu_limit, mem_limit)
 
     def _configure_analysis(self, analysis_id=None):
         """Select a filesystem- and Docker-safe identifier for one benchmark run."""
@@ -180,21 +184,65 @@ class SecBench(DockerManager):
             )
 
     def _docker_workspace(self):
-        """Return the current workspace relative to the Docker build context."""
-        root = os.path.realpath(self.root_folder_path)
-        workspace = os.path.realpath(self.cwd)
-        try:
-            inside_root = os.path.commonpath([root, workspace]) == root
-        except ValueError:
-            inside_root = False
-        if not inside_root:
+        """Return the workspace folder name used inside the container."""
+        if not os.path.isdir(self.cwd):
+            raise ValueError("cwd must be an existing directory for container execution")
+        # Matches the results mount target computed in run_docker_container.
+        name = os.path.basename(os.path.normpath(os.path.abspath(self.cwd)))
+        # SecBench's files share /workspace with the workload folder.
+        if name in {"secbench", *os.listdir(PACKAGE_DIR)}:
             raise ValueError(
-                "cwd must be inside root_folder_path for container execution"
+                f"cwd folder name '{name}' clashes with SecBench files inside "
+                "the container; rename the folder"
             )
-        return (
-            os.path.relpath(workspace, root),
-            os.path.basename(os.path.normpath(workspace)),
-        )
+        return name
+
+    def _resolve_workload_path(self, path):
+        """Resolve a script input against cwd; absolute paths stay unchanged."""
+        if path is None:
+            return None
+        return os.path.abspath(os.path.join(self.cwd, os.fspath(path)))
+
+    def _workspace_relative_path(self, path, label):
+        """Return a container script input relative to cwd, rejecting outside paths."""
+        workspace = os.path.realpath(self.cwd)
+        full_path = os.path.realpath(os.path.join(workspace, os.fspath(path)))
+        try:
+            inside_workspace = os.path.commonpath([workspace, full_path]) == workspace
+        except ValueError:
+            inside_workspace = False
+        if not inside_workspace or full_path == workspace:
+            raise ValueError(f"{label} must be inside cwd for container execution")
+        return os.path.relpath(full_path, workspace).replace(os.sep, "/")
+
+    def _create_docker_build_context(self, execution_folder_name):
+        """Copy SecBench and the workload into a temporary Docker build context."""
+        workspace = os.path.realpath(self.cwd)
+
+        def ignore_previous_run_outputs(directory, names):
+            if os.path.realpath(directory) != workspace:
+                return set()
+            return {name for name in names if name.startswith(("results-", "Dockerfile-"))}
+
+        context_path = tempfile.mkdtemp(prefix="secbench-build-")
+        try:
+            # The local .env holds broker credentials; containers receive the
+            # needed values as runtime environment variables instead.
+            shutil.copytree(
+                PACKAGE_DIR,
+                os.path.join(context_path, "secbench"),
+                ignore=shutil.ignore_patterns(".env", "__pycache__", "*.pyc"),
+            )
+            shutil.copytree(
+                workspace,
+                os.path.join(context_path, execution_folder_name),
+                symlinks=True,
+                ignore=ignore_previous_run_outputs,
+            )
+        except BaseException:
+            shutil.rmtree(context_path, ignore_errors=True)
+            raise
+        return context_path
 
     def _validate_setup_script(self, setup_script):
         """Validate and normalize an optional setup file inside the workspace."""
@@ -228,6 +276,7 @@ class SecBench(DockerManager):
         runtime_env['SAVE_TO_FILE'] = '1' if self.save_to_file else '0'
         runtime_env['STREAMING_MODE'] = '1' if self.streaming_mode else '0'
         runtime_env['BENCHMARK_MODE'] = benchmark_mode
+        runtime_env['UPDATE_INTERVAL'] = os.environ.get('UPDATE_INTERVAL', '5')
         if command is not None:
             runtime_env['BENCHMARK_COMMAND'] = command
         if self.streaming_mode:
@@ -282,10 +331,22 @@ class SecBench(DockerManager):
         }
 
     def _run_docker_benchmark(self, analysis_id, dockerfile_path,
-                              results_folder_path, env_vars):
-        """Run and clean up a prepared script or command benchmark image."""
-        client = self._require_docker()
-        image = self.build_docker_image(analysis_id, dockerfile_path)
+                              results_folder_path, env_vars, context_path):
+        """Build, run, and clean up a prepared script or command benchmark image."""
+        try:
+            client = self._require_docker()
+            # The outer container collector flushes on the same interval as the host modes.
+            self.update_interval = int(os.getenv('UPDATE_INTERVAL', '5'))
+            # Keep the Dockerfile with the results; the build folder is temporary.
+            os.makedirs(results_folder_path, exist_ok=True)
+            kept_dockerfile_path = os.path.join(
+                results_folder_path, os.path.basename(dockerfile_path)
+            )
+            shutil.copyfile(dockerfile_path, kept_dockerfile_path)
+            image = self.build_docker_image(analysis_id, dockerfile_path, context_path)
+        finally:
+            shutil.rmtree(context_path, ignore_errors=True)
+        dockerfile_path = kept_dockerfile_path
         run_success, container, container_logs, container_metrics = (
             False, None, None, None
         )
@@ -370,28 +431,34 @@ class SecBench(DockerManager):
         manager = multiprocessing.Manager()
         self.shared_process_dict = manager.dict(shared_process_dict_template)
 
-    def install_R_dependencies(self, main_script):
+    def install_R_dependencies(self, main_script, requirements_file):
         """
-        Installing dependences to run the R file
-        Then returns the Rscript command for running the input script.
+        Restore the renv project described by ``requirements_file`` and return
+        the Rscript command for running the input script.
 
         Args:
-            main_script (str): Relative main R script path (including the .R extension)
-            requirements_file (str): The relative path to requirements.txt file
+            main_script (str): Main R script path (including the .R extension)
+            requirements_file (str): The project's ``renv.lock``; its folder is
+              the renv project.
         Returns:
             tuple: (success, command)
         """
         success = True
         script = os.path.join(os.getcwd(), main_script)
-        requirements_path = os.path.dirname(script)
-        requirements_file = os.path.join(requirements_path, 'renv.lock')
         if not os.path.exists(script):
             err = f'Script file {script} does NOT exist'
             print(err)
             return False, err
 
-        if not os.path.exists(requirements_file):
-            err = f'Requirements file {requirements_file} does NOT exist'
+        if not requirements_file:
+            err = 'For R, requirements_file must be the renv.lock file'
+            print(err)
+            return False, err
+        requirements_file = os.path.join(os.getcwd(), requirements_file)
+        requirements_path = os.path.dirname(requirements_file)
+        if (os.path.basename(requirements_file) != 'renv.lock'
+                or not os.path.isfile(requirements_file)):
+            err = f'For R, requirements_file must be an existing renv.lock: {requirements_file}'
             print(err)
             return False, err
 
@@ -435,20 +502,24 @@ class SecBench(DockerManager):
         unique_id = str(int(time.time() * 1000000))  # microseconds timestamp
         wrapper_script = os.path.join(requirements_path, f'.renv_wrapper_{unique_id}.R')
         with open(wrapper_script, 'w', encoding='utf-8') as f:
-            f.write(f'renv::load("{requirements_path}")\n')
-            f.write(f'source("{script}")\n')
+            # JSON string literals are valid R strings, also for paths with quotes.
+            f.write(f'renv::load({json.dumps(requirements_path)})\n')
+            f.write(f'source({json.dumps(script)})\n')
 
-        command = f"Rscript {wrapper_script}"
+        # Quote paths: benchmark_command splits the command like a shell would.
+        command = f"Rscript {shlex.quote(wrapper_script)}"
 
         return success, command
 
-    def install_nodejs_dependencies(self, main_script):
+    def install_nodejs_dependencies(self, main_script, requirements_file):
         """
-        Installing dependences to run the node.js file
-        Then returns the node.js command for running the input script.
+        Install the npm project described by ``requirements_file`` and return
+        the node command for running the input script.
 
         Args:
-            main_script (str): Relative main node.js script path (including the .js extension)
+            main_script (str): Main node.js script path (including the .js extension)
+            requirements_file (str): The project's ``package.json``; ``npm
+              install`` runs in its folder, which must contain the script.
 
         Returns:
             tuple: (success, command)
@@ -456,14 +527,31 @@ class SecBench(DockerManager):
 
         success = True
         script = os.path.join(os.getcwd(), main_script)
-        requirements_path = os.path.dirname(script)
-        requirements_file = os.path.join(requirements_path, 'package.json')
         if not os.path.exists(script):
             err = f'Script file {script} does NOT exist'
             print(err)
             return False, err
-        elif not os.path.exists(requirements_file):
-            err = f'Requirements file {requirements_file} does NOT exist'
+
+        if not requirements_file:
+            err = 'For Node.js, requirements_file must be the package.json file'
+            print(err)
+            return False, err
+        requirements_file = os.path.join(os.getcwd(), requirements_file)
+        requirements_path = os.path.dirname(requirements_file)
+        if (os.path.basename(requirements_file) != 'package.json'
+                or not os.path.isfile(requirements_file)):
+            err = f'For Node.js, requirements_file must be an existing package.json: {requirements_file}'
+            print(err)
+            return False, err
+
+        # Node looks for node_modules from the script's folder upwards, so the
+        # script must be inside the folder where npm installs the packages.
+        project_folder = os.path.realpath(requirements_path)
+        if os.path.commonpath([project_folder, os.path.realpath(script)]) != project_folder:
+            err = (
+                f'For Node.js, main_script must be inside the folder of package.json '
+                f'({requirements_path}) so that node can find the installed packages'
+            )
             print(err)
             return False, err
 
@@ -477,7 +565,8 @@ class SecBench(DockerManager):
         else:
             print("Requirements installed successfully!")
 
-        command = f"node {script}"
+        # Quote paths: benchmark_command splits the command like a shell would.
+        command = f"node {shlex.quote(script)}"
 
         return success, command
 
@@ -490,10 +579,10 @@ class SecBench(DockerManager):
             analysis_id (str): A unique identifier for the analysis.
             language (str): The name of the language that the script is written.
             language_version (str): The version of language to be used in the Dockerfile.
-            main_script (str): The relative path to script and the script name.
-            (e.g. src/secbench/code_runner/experiment_3cb15b4b-f0e9-4e53-870b-24c25f9ba593.py)
-            requirements_file (str): The relative path to the requirements file
-            with respect to self.cwd.
+            main_script (str): The script path inside ``cwd`` (e.g. ``main.py``
+              or ``src/main.py``), or an absolute path inside ``cwd``.
+            requirements_file (str): The requirements file path, given like
+              ``main_script``.
 
         Returns:
             tuple: (run_success, dockerfile_path, results_folder_path,
@@ -507,34 +596,45 @@ class SecBench(DockerManager):
             env_vars = {}
 
         dockerfile_name = f'Dockerfile-{analysis_id}'
-        rel_cwd, execution_folder_name = self._docker_workspace()
+        execution_folder_name = self._docker_workspace()
+        main_script = self._workspace_relative_path(main_script, "main_script")
+        requirements_file = self._workspace_relative_path(
+            requirements_file, "requirements_file"
+        )
         dockerfile_paths_include = [
             {"source": "secbench", "target": "."},
-            {"source": rel_cwd, "target": f"./{execution_folder_name}"}
+            {"source": execution_folder_name, "target": f"./{execution_folder_name}"}
         ]
         results_folder_path = f'{self.cwd}/results-{analysis_id}'
 
-        # Paths relative to the root_folder_path
+        # Paths relative to the container WORKDIR; script inputs keep their
+        # location inside cwd, so subfolders such as src/main.py work.
         env_variables = {
             'BENCHMARK_MODE': 'script',
             'ANALYSIS_ID': analysis_id,
             'EXPERIMENT_WORKDIR': f'./{execution_folder_name}/',
-            'REQUIREMENTS_FILE': f'./{execution_folder_name}/{os.path.basename(requirements_file)}',
-            'EXPERIMENT_FILE': f'./{execution_folder_name}/{os.path.basename(main_script)}',
+            'REQUIREMENTS_FILE': f'./{execution_folder_name}/{requirements_file}',
+            'EXPERIMENT_FILE': f'./{execution_folder_name}/{main_script}',
             'RESULTS_FOLDER': f'./{execution_folder_name}/results-{analysis_id}',
             'LANGUAGE': language,
             'PROCESS_TIMEOUT': str(self.process_timeout),
             'PROCESS_WARNING_TIMEOUT': str(self.process_warning_timeout)
         }
 
-        dockerfile_path = self.create_dockerfile(self.cwd, language,
-            language_version, dockerfile_paths_include, env_variables, dockerfile_name)
         runtime_env = self._docker_runtime_environment(env_vars, 'script')
+        context_path = self._create_docker_build_context(execution_folder_name)
+        try:
+            dockerfile_path = self.create_dockerfile(context_path, language,
+                language_version, dockerfile_paths_include, env_variables, dockerfile_name)
+        except BaseException:
+            shutil.rmtree(context_path, ignore_errors=True)
+            raise
         return self._run_docker_benchmark(
             analysis_id,
             dockerfile_path,
             results_folder_path,
             runtime_env,
+            context_path=context_path,
         )
 
     def _benchmark_command_docker(self, command, analysis_id,
@@ -543,12 +643,12 @@ class SecBench(DockerManager):
         self.is_docker_exec = True
         self._require_new_analysis_output(include_container=True)
         setup_script = self._validate_setup_script(setup_script)
-        rel_cwd, execution_folder_name = self._docker_workspace()
+        execution_folder_name = self._docker_workspace()
 
         dockerfile_name = f'Dockerfile-{analysis_id}'
         dockerfile_paths_include = [
             {"source": "secbench", "target": "."},
-            {"source": rel_cwd, "target": f"./{execution_folder_name}"},
+            {"source": execution_folder_name, "target": f"./{execution_folder_name}"},
         ]
         results_folder_path = f'{self.cwd}/results-{analysis_id}'
         env_variables = {
@@ -560,29 +660,35 @@ class SecBench(DockerManager):
             'PROCESS_WARNING_TIMEOUT': str(self.process_warning_timeout),
         }
 
-        dockerfile_path = self.create_dockerfile(
-            self.cwd,
-            'command',
-            '3.12-bookworm',
-            dockerfile_paths_include,
-            env_variables,
-            dockerfile_name,
-            template_name='Dockerfile-command.j2',
-            template_variables={
-                'setup_script': setup_script,
-                'execution_folder_name': execution_folder_name,
-            },
-        )
         runtime_env = self._docker_runtime_environment(
             env_vars,
             'command',
             command=command,
         )
+        context_path = self._create_docker_build_context(execution_folder_name)
+        try:
+            dockerfile_path = self.create_dockerfile(
+                context_path,
+                'command',
+                '3.12-bookworm',
+                dockerfile_paths_include,
+                env_variables,
+                dockerfile_name,
+                template_name='Dockerfile-command.j2',
+                template_variables={
+                    'setup_script': setup_script,
+                    'execution_folder_name': execution_folder_name,
+                },
+            )
+        except BaseException:
+            shutil.rmtree(context_path, ignore_errors=True)
+            raise
         return self._run_docker_benchmark(
             analysis_id,
             dockerfile_path,
             results_folder_path,
             runtime_env,
+            context_path=context_path,
         )
 
     def benchmark_script(self, language, main_script, requirements_file, env_vars=None,
@@ -594,8 +700,10 @@ class SecBench(DockerManager):
 
         Args:
             language (str): The name of the language the main script is written.
-            main_script (str): The path to the main script to be benchmarked.
-            requirements_file (str, optional): The path to the requirements-dependencies  file.
+            main_script (str): The path to the main script to be benchmarked,
+              relative to ``cwd`` (absolute paths also work on the host).
+            requirements_file (str, optional): The path to the requirements-dependencies
+              file, given like ``main_script``.
             env_vars (dict, optional): Environment variables for the workload.
             analysis_id (str, optional): Run identifier used in output paths.
               A unique identifier is generated when omitted.
@@ -629,6 +737,8 @@ class SecBench(DockerManager):
 
         analysis_id = self._configure_analysis(analysis_id)
         self._require_new_analysis_output()
+        main_script = self._resolve_workload_path(main_script)
+        requirements_file = self._resolve_workload_path(requirements_file)
 
         success = False
         results = {'exit_status': -1}
@@ -641,22 +751,26 @@ class SecBench(DockerManager):
             success, command = venv_installer.create_venv(main_script=main_script,
                                                       requirements=requirements_file)
         elif language == 'node.js':
-            folder_path = os.path.join(os.path.dirname(main_script), "node_modules")
+            # npm installs into the folder of package.json (requirements_file).
+            project_path = os.path.dirname(requirements_file or main_script)
+            folder_path = os.path.join(project_path, "node_modules")
+            node_modules_exists = os.path.exists(folder_path)
             print('Installing node.js requirements ...')
-            success, command = self.install_nodejs_dependencies(main_script=main_script)
+            success, command = self.install_nodejs_dependencies(
+                main_script=main_script, requirements_file=requirements_file
+            )
         elif language == 'r':
-            folder_path = os.path.join(os.path.dirname(main_script), "renv")
-            Rprofile_path = os.path.join(os.path.dirname(main_script), ".Rprofile")
+            # The renv project is the folder of renv.lock (requirements_file).
+            project_path = os.path.dirname(requirements_file or main_script)
+            folder_path = os.path.join(project_path, "renv")
+            Rprofile_path = os.path.join(project_path, ".Rprofile")
             # Check if renv/ folder and .Rprofile file exist
-            renv_exists = False
-            Rprofile_exists = False
-
-            if os.path.exists(os.path.join(folder_path)):
-                renv_exists = True
-            if os.path.exists(Rprofile_path):
-                Rprofile_exists = True
+            renv_exists = os.path.exists(folder_path)
+            Rprofile_exists = os.path.exists(Rprofile_path)
             print('Installing R requirements ...')
-            success, command = self.install_R_dependencies(main_script=main_script)
+            success, command = self.install_R_dependencies(
+                main_script=main_script, requirements_file=requirements_file
+            )
         else:
             command = f"Unsupported script language: {language}"
 
@@ -685,10 +799,12 @@ class SecBench(DockerManager):
         if language == 'python':
             venv_installer.remove_venv()
         elif language == 'node.js':
-            if os.path.exists(folder_path):
+            # Remove only what SecBench created; keep a workload's own node_modules.
+            if os.path.exists(folder_path) and not node_modules_exists:
                 shutil.rmtree(folder_path)
         elif language == 'r':
-            script_path = command.split() if isinstance(command, str) else []
+            # A successful command is "Rscript <quoted wrapper path>".
+            script_path = shlex.split(command) if success is True else []
             if len(script_path) > 1 and script_path[0] == "Rscript":
                 os.remove(script_path[1])
             if os.path.exists(folder_path) and not renv_exists:
@@ -764,6 +880,11 @@ class SecBench(DockerManager):
 
         # Start the master/target/monitored process
         process_env = os.environ.copy()
+        if self.is_docker_exec:
+            # The measured workload must not receive the broker credentials;
+            # SecBench keeps them in its own environment for streaming.
+            for key in ("AMQP_URL", "QUEUE_EXPIRATION_MINUTES"):
+                process_env.pop(key, None)
         process_env.update(env_vars)
 
         print("Starting target process")
@@ -2755,10 +2876,11 @@ def main() -> None:
         streaming_mode=os.getenv('STREAMING_MODE', '0') == '1'
     )
     if BENCHMARK_MODE == 'script':
+        # Absolute paths: the inner run resolves script inputs against its cwd.
         result = bm.benchmark_script(
             LANGUAGE,
-            EXPERIMENT_FILE,
-            REQUIREMENTS_FILE,
+            os.path.abspath(EXPERIMENT_FILE),
+            os.path.abspath(REQUIREMENTS_FILE) if REQUIREMENTS_FILE else REQUIREMENTS_FILE,
             analysis_id=ANALYSIS_ID,
         )
     elif BENCHMARK_MODE == 'command':

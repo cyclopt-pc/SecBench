@@ -557,6 +557,69 @@ def test_secure_collector_uses_same_memory_definitions(tmp_path, monkeypatch):
     assert metrics["metadata"]["collector_health"]["status"] == "healthy"
 
 
+def test_secure_streaming_only_sends_each_sample_once(tmp_path, monkeypatch):
+    benchmark = _secbench(tmp_path)  # save_to_file=False
+    benchmark.streaming_mode = True
+    benchmark.update_interval = 0.5
+    streamed_sizes = []
+    monkeypatch.setattr(benchmark, "_connect_to_AMQP", lambda: (object(), object()))
+
+    def capture_stream(connection, channel, metrics, amqp_buffer):
+        del amqp_buffer
+        if metrics:
+            streamed_sizes.append(len(metrics["timestamps_s"]))
+        return connection, channel
+
+    monkeypatch.setattr(benchmark, "_send_metrics_to_AMQP", capture_stream)
+    monkeypatch.setattr(
+        "secbench.utils.docker_manager.sample_host_metrics",
+        _host_sample,
+    )
+    cgroup_path = "/sys/fs/cgroup/system.slice/docker-abc.scope"
+    files = {
+        f"{cgroup_path}/cpu.stat": "usage_usec 1000\nuser_usec 600\nsystem_usec 400\n",
+        "/proc/stat": "cpu  100 0 100 800\n",
+        f"{cgroup_path}/memory.current": "500\n",
+        f"{cgroup_path}/memory.peak": "600\n",
+        f"{cgroup_path}/memory.max": "1000\n",
+        f"{cgroup_path}/memory.stat": "anon 300\nfile 150\n",
+        f"{cgroup_path}/memory.swap.current": "25\n",
+        f"{cgroup_path}/io.stat": "8:0 rbytes=10 wbytes=20 rios=1 wios=2\n",
+        f"{cgroup_path}/pids.current": "4\n",
+        "/proc/123/cgroup": f"0::{cgroup_path[len('/sys/fs/cgroup') :]}\n",
+        "/proc/123/net/dev": "",
+    }
+    monkeypatch.setattr("builtins.open", lambda path, *args, **kwargs: StringIO(files[path]))
+    monkeypatch.setattr(
+        "secbench.utils.docker_manager.os.path.exists",
+        lambda path: path == cgroup_path or path in files,
+    )
+    monkeypatch.setattr("secbench.utils.docker_manager.time.sleep", lambda seconds: None)
+    # Every clock read advances one second, so each sample reaches the flush interval.
+    clock = iter(range(1_000, 1_000_000))
+    monkeypatch.setattr(
+        "secbench.utils.docker_manager.time.time", lambda: float(next(clock))
+    )
+
+    class FakeContainer:
+        id = "abc"
+        name = "test"
+        attrs = {"State": {"Pid": 123}, "HostConfig": {"NanoCpus": 0}}
+        status = "running"
+        reload_count = 0
+
+        def reload(self):
+            self.reload_count += 1
+            if self.reload_count >= 5:
+                self.status = "exited"
+
+    benchmark.collect_container_metrics(FakeContainer(), interval=0, save_to_file=False)
+
+    # Before the fix, each message resent all earlier samples: [1, 2, 3, ...].
+    assert len(streamed_sizes) >= 2
+    assert set(streamed_sizes) == {1}
+
+
 def test_secure_csv_exports_cpu_user_and_system_seconds(tmp_path):
     csv_path = tmp_path / "container_metrics.csv"
     metrics = {

@@ -14,10 +14,10 @@ WORKDIR workspace/
 ENV {{ key }}="{{ value }}"
 {% endfor %}
 {% for path in paths %}
-COPY {{ path.source }} {{ path.target }}
+COPY [{{ path.source | tojson }}, {{ path.target | tojson }}]
 {% endfor %}
 
-COPY requirements_secbench_docker.txt .
+# requirements_secbench_docker.txt is copied with the SecBench package above.
 RUN pip install --prefer-binary -q -r requirements_secbench_docker.txt
 
 {% if setup_script %}
@@ -32,7 +32,7 @@ CMD ["sh", "-c", "\
         wait \"$secbench_pid\" 2>/dev/null || true; \
     }; \
     trap forward_stop TERM INT; \
-    trap 'chown -R ${HOST_UID:-1000}:${HOST_GID:-1000} ${RESULTS_FOLDER} 2>/dev/null || true' EXIT; \
+    trap 'chown -R ${HOST_UID:-1000}:${HOST_GID:-1000} \"${RESULTS_FOLDER}\" 2>/dev/null || true' EXIT; \
     python3 secbench.py & \
     secbench_pid=$!; \
     wait \"$secbench_pid\"\

@@ -40,5 +40,6 @@ include = ["secbench*", "monitoring_gui*"]
 license-files = ["Licence.txt"]
 
 [tool.setuptools.package-data]
+"secbench" = ["requirements_secbench_docker.txt"]
 "secbench.utils" = ["templates/*.j2"]
 "monitoring_gui" = ["config.json", ".env.example", "assets/*.css"]

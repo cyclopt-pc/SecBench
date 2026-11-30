@@ -6,6 +6,9 @@ import csv
 import importlib
 import json
 import os
+from pathlib import Path
+import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -58,7 +61,6 @@ class TestInitialization:
             cwd="/tmp",
             ishost=True,
             execution_environment='host',
-            root_folder_path='.',
             process_timeout=500,
             process_warning_timeout=100,
             cpu_limit=2,
@@ -303,6 +305,32 @@ class TestBenchmarkCommand:
         assert "MY_VAR=test_hello" in results["std_out"]
         assert "MY_NUM=42" in results["std_out"]
 
+    def test_container_workload_does_not_inherit_broker_variables(
+        self, secbench_env, monkeypatch
+    ):
+        monkeypatch.setenv("AMQP_URL", "amqp://user:secret@broker.example/vhost")
+        monkeypatch.setenv("QUEUE_EXPIRATION_MINUTES", "42")
+        # ishost=False is how SecBench runs inside a Docker/gVisor container.
+        bm = SecBench(
+            interval=0.05,
+            save_to_file=False,
+            cwd=str(secbench_env["tmp_path"]),
+            ishost=False,
+        )
+        script = (
+            "import os; "
+            "print('AMQP_URL=' + os.environ.get('AMQP_URL', 'MISSING')); "
+            "print('QUEUE=' + os.environ.get('QUEUE_EXPIRATION_MINUTES', 'MISSING'))"
+        )
+
+        results = bm.benchmark_command(f'{sys.executable} -c "{script}"')
+
+        assert results["exit_status"] == 0
+        assert "AMQP_URL=MISSING" in results["std_out"]
+        assert "QUEUE=MISSING" in results["std_out"]
+        # SecBench itself keeps the values so its own streaming still works.
+        assert os.environ["AMQP_URL"] == "amqp://user:secret@broker.example/vhost"
+
 
 class TestBenchmarkScript:
     def test_python_happy_path(self, secbench_env, workloads_dir):
@@ -346,6 +374,173 @@ class TestBenchmarkScript:
         assert metadata["execution_start"] == -1
         assert metadata["execution_end"] == -1
         assert "nonexistent_reqs.txt" in metadata["err_out"]
+
+    @pytest.mark.parametrize(
+        "folder, main_script",
+        [("workload", "main.py"), ("workload", "src/main.py"), ("my workload", "main.py")],
+    )
+    def test_python_script_paths_are_relative_to_cwd(
+        self, tmp_path, workloads_dir, monkeypatch, folder, main_script
+    ):
+        workload = tmp_path / folder
+        script = workload / main_script
+        script.parent.mkdir(parents=True)
+        script.write_text("import os\nprint(f'CWD={os.getcwd()}')\n", encoding="utf-8")
+        shutil.copy(workloads_dir / "requirements.txt", workload / "requirements.txt")
+        # Python runs from an unrelated folder, as when SecBench is called elsewhere.
+        terminal = tmp_path / "terminal"
+        terminal.mkdir()
+        monkeypatch.chdir(terminal)
+
+        bm = SecBench(interval=0.05, save_to_file=False, cwd=str(workload))
+        results = bm.benchmark_script("python", main_script, "requirements.txt")
+
+        assert results["exit_status"] == 0
+        assert f"CWD={workload.resolve()}" in results["std_out"]
+        assert not list(workload.rglob("venv_*"))
+        assert not list(terminal.iterdir())
+
+    def test_resolve_workload_path_uses_cwd(self, tmp_path):
+        bm = SecBench(cwd=str(tmp_path))
+
+        assert bm._resolve_workload_path("src/main.py") == str(tmp_path / "src" / "main.py")
+        assert bm._resolve_workload_path("/opt/app/main.py") == "/opt/app/main.py"
+        assert bm._resolve_workload_path(None) is None
+
+    @staticmethod
+    def _node_project(root):
+        """A Node project with package.json at the root and the script in src/."""
+        (root / "src").mkdir(parents=True)
+        (root / "mylib").mkdir()
+        # A local file: dependency installs without network access.
+        (root / "package.json").write_text(
+            '{"name": "app", "version": "1.0.0", '
+            '"dependencies": {"mylib": "file:./mylib"}}',
+            encoding="utf-8",
+        )
+        (root / "mylib" / "package.json").write_text(
+            '{"name": "mylib", "version": "1.0.0", "main": "index.js"}', encoding="utf-8"
+        )
+        (root / "mylib" / "index.js").write_text(
+            "module.exports = () => 'from mylib';\n", encoding="utf-8"
+        )
+        (root / "src" / "index.js").write_text(
+            "console.log(require('mylib')());\n", encoding="utf-8"
+        )
+
+    @pytest.mark.skipif(shutil.which("npm") is None, reason="Node.js/npm is not installed")
+    @pytest.mark.parametrize("folder", ["app", "my app"])
+    def test_node_uses_package_json_folder_for_scripts_in_subfolders(
+        self, tmp_path, monkeypatch, folder
+    ):
+        monkeypatch.setenv("NPM_CONFIG_AUDIT", "false")
+        monkeypatch.setenv("NPM_CONFIG_FUND", "false")
+        project = tmp_path / folder
+        self._node_project(project)
+
+        bm = SecBench(interval=0.05, save_to_file=False, cwd=str(project))
+        results = bm.benchmark_script("node.js", "src/index.js", "package.json")
+
+        assert results["exit_status"] == 0, results["err_out"]
+        assert "from mylib" in results["std_out"]
+        # SecBench created node_modules, so it removes it again.
+        assert not (project / "node_modules").exists()
+
+    @pytest.mark.skipif(shutil.which("npm") is None, reason="Node.js/npm is not installed")
+    def test_node_keeps_existing_node_modules(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("NPM_CONFIG_AUDIT", "false")
+        monkeypatch.setenv("NPM_CONFIG_FUND", "false")
+        project = tmp_path / "app"
+        self._node_project(project)
+        (project / "node_modules").mkdir()
+
+        bm = SecBench(interval=0.05, save_to_file=False, cwd=str(project))
+        results = bm.benchmark_script("node.js", "src/index.js", "package.json")
+
+        assert results["exit_status"] == 0, results["err_out"]
+        assert (project / "node_modules").is_dir()
+
+    def test_node_rejects_script_outside_package_json_folder(self, tmp_path):
+        project = tmp_path / "app"
+        (project / "deps").mkdir(parents=True)
+        (project / "src").mkdir()
+        (project / "deps" / "package.json").write_text('{"name": "app"}', encoding="utf-8")
+        (project / "src" / "index.js").write_text("console.log(1);\n", encoding="utf-8")
+
+        bm = SecBench(interval=0.05, save_to_file=False, cwd=str(project))
+        results = bm.benchmark_script("node.js", "src/index.js", "deps/package.json")
+
+        assert results["exit_status"] == -1
+        assert "must be inside the folder of package.json" in results["err_out"]
+        assert not (project / "deps" / "node_modules").exists()
+
+    def test_r_uses_renv_lock_folder_and_quotes_paths(self, tmp_path, monkeypatch):
+        project = tmp_path / "my r app"
+        (project / "src").mkdir(parents=True)
+        (project / "renv.lock").write_text("{}", encoding="utf-8")
+        (project / "src" / "main.R").write_text("cat('hi')\n", encoding="utf-8")
+        rscript_calls = []
+        monkeypatch.setattr(
+            subprocess,
+            "run",
+            lambda args, **kwargs: rscript_calls.append((args, kwargs["cwd"]))
+            or SimpleNamespace(returncode=0, stderr=""),
+        )
+
+        bm = SecBench(interval=0.05, save_to_file=False, cwd=str(project))
+        captured = {}
+
+        def fake_benchmark_command(command, env_vars, analysis_id=None):
+            del env_vars, analysis_id
+            captured["argv"] = shlex.split(command)
+            captured["wrapper"] = Path(captured["argv"][1]).read_text(encoding="utf-8")
+            return {"exit_status": 0}
+
+        monkeypatch.setattr(bm, "benchmark_command", fake_benchmark_command)
+        results = bm.benchmark_script("r", "src/main.R", "renv.lock")
+
+        assert results["exit_status"] == 0
+        # renv commands run in the folder of renv.lock, not next to the script.
+        assert {cwd for _args, cwd in rscript_calls} == {str(project)}
+        argv = captured["argv"]
+        assert argv[0] == "Rscript"
+        assert Path(argv[1]).parent == project
+        assert f'renv::load("{project}")' in captured["wrapper"]
+        assert f'source("{project / "src" / "main.R"}")' in captured["wrapper"]
+        # The wrapper is removed after the run, even with spaces in its path.
+        assert not Path(argv[1]).exists()
+
+
+class TestVenvInstaller:
+    def test_venv_is_created_next_to_absolute_script(self, tmp_path, monkeypatch):
+        venv_module = importlib.import_module("secbench.utils.venv_installer")
+        app = tmp_path / "app"
+        app.mkdir()
+        (app / "main.py").write_text("print('ok')\n", encoding="utf-8")
+        (app / "requirements.txt").write_text("", encoding="utf-8")
+        terminal = tmp_path / "terminal"
+        terminal.mkdir()
+        monkeypatch.chdir(terminal)
+        created = []
+        monkeypatch.setattr(
+            venv_module.venv, "create", lambda path, **kwargs: created.append(path)
+        )
+        monkeypatch.setattr(
+            venv_module.subprocess,
+            "run",
+            lambda *args, **kwargs: SimpleNamespace(returncode=0, stderr=""),
+        )
+
+        installer = venv_module.VenvInstaller()
+        success, _command = installer.create_venv(
+            str(app / "main.py"), str(app / "requirements.txt")
+        )
+
+        assert success is True
+        assert installer.venv_dir == str(app / "venv_main")
+        assert created == [installer.venv_dir]
+        # The old path logic created <terminal>/home/... for absolute scripts.
+        assert not list(terminal.iterdir())
 
 
 class TestBenchmarkTargets:

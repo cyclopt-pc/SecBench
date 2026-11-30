@@ -25,7 +25,7 @@ jobs:
         pip install -e .
         pip install pytest
     - name: Run unit tests
-      run: pytest tests/test_secbench.py tests/test_amqp_setup.py -v -ra
+      run: pytest tests/test_secbench.py tests/test_amqp_setup.py tests/test_target_metrics.py tests/test_target_pid_filtering.py tests/test_gui_broker_config.py -v -ra
 
   integration-tests:
     runs-on: ubuntu-latest
@@ -84,4 +84,4 @@ jobs:
         python -m venv /tmp/secbench-wheel-test
         /tmp/secbench-wheel-test/bin/pip install dist/*.whl
         /tmp/secbench-wheel-test/bin/python -c "from secbench import SecBench; assert SecBench(save_to_file=False).docker_client is None"
-        /tmp/secbench-wheel-test/bin/python -c "from secbench.utils.docker_manager import DockerManager; import tempfile; from pathlib import Path; output = Path(tempfile.mkdtemp()); DockerManager('.', 'host').create_dockerfile(str(output), 'python', '3.12'); assert (output / 'Dockerfile').exists(); import monitoring_gui.app"
+        /tmp/secbench-wheel-test/bin/python -c "from secbench.utils.docker_manager import DockerManager; import tempfile; from pathlib import Path; output = Path(tempfile.mkdtemp()); DockerManager('host').create_dockerfile(str(output), 'python', '3.12'); assert (output / 'Dockerfile').exists(); import monitoring_gui.app"
