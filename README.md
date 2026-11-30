@@ -726,6 +726,10 @@ redirects to other URLs.
 
 ---
 
+## Contributors
+
+See [CONTRIBUTORS.md](CONTRIBUTORS.md) for the project contributors.
+
 ## License
 
 SecBench is distributed under the Apache License 2.0 (`Apache-2.0`).

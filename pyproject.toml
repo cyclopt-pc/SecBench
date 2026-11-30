@@ -8,7 +8,9 @@ version = "1.0.0"
 description = "A secure benchmarker tool for comprehensive high-frequency system monitoring and safe script execution"
 readme = "README.md"
 authors = [
-    { name = "Eleftherios", email = "eleftherk@ece.auth.gr" }
+    { name = "Eleftherios Kalaitzidis", email = "eleftherk@ece.auth.gr" },
+    { name = "Dimosthenis Natsos", email = "dcnatsos@ece.auth.gr" },
+    { name = "Andreas Symeonidis", email = "symeonid@ece.auth.gr" },
 ]
 license = { text = "Apache-2.0" }
 requires-python = ">=3.9"
