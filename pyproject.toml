@@ -10,7 +10,7 @@ readme = "README.md"
 authors = [
     { name = "Eleftherios", email = "eleftherk@ece.auth.gr" }
 ]
-license = { text = "GPL-3.0-only" }
+license = { text = "Apache-2.0" }
 requires-python = ">=3.9"
 dependencies = [
     "numpy==1.26.4",
@@ -30,7 +30,7 @@ where = ["."]
 include = ["secbench*", "monitoring_gui*"]
 
 [tool.setuptools]
-license-files = ["Licence.txt", "NOTICE"]
+license-files = ["Licence.txt"]
 
 [tool.setuptools.package-data]
 "secbench.utils" = ["templates/*.j2"]

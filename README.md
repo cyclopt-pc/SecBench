@@ -728,12 +728,10 @@ redirects to other URLs.
 
 ## License
 
-SecBench is distributed under the GNU General Public License v3.0 only
-(`GPL-3.0-only`). See [Licence.txt](Licence.txt) for the full licence text.
+SecBench is distributed under the Apache License 2.0 (`Apache-2.0`).
+See [Licence.txt](Licence.txt) for the full licence text.
 
 ## Citation
 
 Until an immutable release or DOI is created, cite the exact commit used for
-your work and include the project name, version, and repository URL. A
-machine-readable [CITATION.cff](CITATION.cff) file is included for citation
-tools.
+your work and include the project name, version, and repository URL.
