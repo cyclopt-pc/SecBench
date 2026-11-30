@@ -68,7 +68,10 @@ class TestAMQPIntegration:
             )
             # A failed startup may never have created a container to remove.
             if cleanup.returncode and "No such container" not in cleanup.stderr:
-                pytest.fail(f"RabbitMQ container cleanup failed:\n{cleanup.stderr}\n{cleanup.stdout}")
+                pytest.fail(
+                    "RabbitMQ container cleanup failed:\n"
+                    f"{cleanup.stderr}\n{cleanup.stdout}"
+                )
 
     @staticmethod
     def _declare_queue(queue_name):

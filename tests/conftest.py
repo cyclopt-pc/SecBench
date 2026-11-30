@@ -11,7 +11,7 @@ repository_root = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(repository_root))
 
 
-def pytest_sessionstart(session):
+def pytest_sessionstart():
     """Required CI infrastructure must fail rather than skip the test suite."""
     if os.environ.get("SECBENCH_REQUIRE_DOCKER") == "1":
         is_docker_available()
@@ -35,7 +35,11 @@ def is_docker_available():
         )
         if result.returncode == 0:
             return True
-        detail = result.stderr.strip() or result.stdout.strip() or f"exit status {result.returncode}"
+        detail = (
+            result.stderr.strip()
+            or result.stdout.strip()
+            or f"exit status {result.returncode}"
+        )
     except (OSError, subprocess.TimeoutExpired) as error:
         detail = str(error)
     if os.environ.get("SECBENCH_REQUIRE_DOCKER") == "1":
