@@ -1,5 +1,6 @@
 """Shared pytest fixtures for SecBench test suite."""
 from pathlib import Path
+import os
 import subprocess
 import sys
 
@@ -8,6 +9,12 @@ import pytest
 # Add the package root to sys.path.
 repository_root = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(repository_root))
+
+
+def pytest_sessionstart(session):
+    """Required CI infrastructure must fail rather than skip the test suite."""
+    if os.environ.get("SECBENCH_REQUIRE_DOCKER") == "1":
+        is_docker_available()
 
 @pytest.fixture
 def secbench_env(tmp_path):
@@ -23,11 +30,17 @@ def workloads_dir():
 
 def is_docker_available():
     try:
-        # A nonzero exit status means Docker is unavailable; inspect it below.
-        res = subprocess.run(["docker", "ps"], capture_output=True, timeout=5, check=False)
-        return res.returncode == 0
-    except Exception:
-        return False
+        result = subprocess.run(
+            ["docker", "ps"], capture_output=True, text=True, timeout=5, check=False
+        )
+        if result.returncode == 0:
+            return True
+        detail = result.stderr.strip() or result.stdout.strip() or f"exit status {result.returncode}"
+    except (OSError, subprocess.TimeoutExpired) as error:
+        detail = str(error)
+    if os.environ.get("SECBENCH_REQUIRE_DOCKER") == "1":
+        raise pytest.UsageError(f"Required Docker Engine is unavailable: {detail}")
+    return False
 
 
 def is_gvisor_available():

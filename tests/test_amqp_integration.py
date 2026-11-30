@@ -6,6 +6,7 @@ import json
 import subprocess
 import sys
 import time
+import uuid
 
 import pika
 import pytest
@@ -18,50 +19,56 @@ from secbench.secbench import SecBench
 class TestAMQPIntegration:
     @pytest.fixture(autouse=True)
     def setup_rabbitmq_container(self):
-        # 1. Start RabbitMQ container
-        # Pytest initializes this attribute in the autouse fixture before each test
-        # for setup and cleanup.
         self.container_name = (  # pylint: disable=attribute-defined-outside-init
-            f"test-rabbitmq-{int(time.time())}"
+            f"test-rabbitmq-{uuid.uuid4().hex}"
         )
         print(f"\nStarting RabbitMQ container: {self.container_name}")
-        subprocess.run([
-            "docker", "run", "-d",
-            "--name", self.container_name,
-            "-p", "5672:5672",
-            "rabbitmq:3"
-        ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+        try:
+            result = subprocess.run([
+                "docker", "run", "-d", "--name", self.container_name,
+                "-p", "5672:5672", "rabbitmq:3"
+            ], capture_output=True, text=True, check=False, timeout=120)
+            if result.returncode:
+                pytest.fail(f"RabbitMQ container startup failed:\n{result.stderr}\n{result.stdout}")
 
-        # Allow container some time to start and accept connections
-        rabbitmq_started = False
-        for _ in range(30):
-            try:
-                params = pika.ConnectionParameters(host='localhost', port=5672, socket_timeout=1.0)
-                conn = pika.BlockingConnection(params)
-                if conn.is_open:
-                    conn.close()
-                    rabbitmq_started = True
-                    break
-            except Exception:
+            last_error = "Connection did not become open"
+            for _ in range(30):
+                try:
+                    params = pika.ConnectionParameters(
+                        host="localhost", port=5672, socket_timeout=1.0,
+                        stack_timeout=2.0, connection_attempts=1,
+                    )
+                    connection = pika.BlockingConnection(params)
+                    if connection.is_open:
+                        connection.close()
+                        break
+                except pika.exceptions.AMQPError as error:
+                    last_error = f"{type(error).__name__}: {error}"
                 time.sleep(1.0)
+            else:
+                try:
+                    logs = subprocess.run(
+                        ["docker", "logs", "--tail", "100", self.container_name],
+                        capture_output=True, text=True, check=False, timeout=10,
+                    )
+                    diagnostics = f"{logs.stdout}\n{logs.stderr}"
+                except (OSError, subprocess.TimeoutExpired) as error:
+                    diagnostics = f"Could not retrieve container logs: {error}"
+                pytest.fail(
+                    f"RabbitMQ did not become ready. Last connection error: {last_error}\n"
+                    f"Container logs:\n{diagnostics}"
+                )
 
-        if not rabbitmq_started:
-            # Cleanup is best effort so it does not hide the startup failure.
-            subprocess.run(
+            yield
+        finally:
+            print(f"Stopping RabbitMQ container: {self.container_name}")
+            cleanup = subprocess.run(
                 ["docker", "rm", "-f", self.container_name],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False
+                capture_output=True, text=True, check=False, timeout=30,
             )
-            pytest.skip("RabbitMQ failed to start in time")
-
-        yield
-
-        # 4. Clean up the Docker container
-        print(f"Stopping RabbitMQ container: {self.container_name}")
-        # Cleanup is best effort if the container was already removed.
-        subprocess.run(
-            ["docker", "rm", "-f", self.container_name],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False
-        )
+            # A failed startup may never have created a container to remove.
+            if cleanup.returncode and "No such container" not in cleanup.stderr:
+                pytest.fail(f"RabbitMQ container cleanup failed:\n{cleanup.stderr}\n{cleanup.stdout}")
 
     @staticmethod
     def _declare_queue(queue_name):

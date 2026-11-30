@@ -25,15 +25,12 @@ jobs:
         pip install -e .
         pip install pytest
     - name: Run unit tests
-      run: pytest tests/test_secbench.py -v
+      run: pytest tests/test_secbench.py tests/test_amqp_setup.py -v -ra
 
   integration-tests:
     runs-on: ubuntu-latest
-    services:
-      rabbitmq:
-        image: rabbitmq:3
-        ports:
-          - 5672:5672
+    env:
+      SECBENCH_REQUIRE_DOCKER: "1"
     steps:
     - uses: actions/checkout@v4
     - name: Set up Python
@@ -46,17 +43,14 @@ jobs:
         python -m pip install --upgrade pip
         pip install -e .
         pip install pytest
-    - name: Wait for RabbitMQ
-      run: |
-        for i in $(seq 1 30); do
-          python -c "import pika; pika.BlockingConnection(pika.ConnectionParameters('localhost'))" 2>/dev/null && break
-          sleep 1
-        done
+    # The test fixture starts and cleans up its own RabbitMQ container.
     - name: Run integration tests
-      run: pytest tests/test_amqp_integration.py -v
+      run: pytest tests/test_amqp_integration.py -v -ra
 
   docker-tests:
     runs-on: ubuntu-latest
+    env:
+      SECBENCH_REQUIRE_DOCKER: "1"
     steps:
     - uses: actions/checkout@v4
     - name: Set up Python
@@ -70,7 +64,7 @@ jobs:
         pip install -e .
         pip install pytest
     - name: Run Docker tests
-      run: pytest tests/test_docker.py -v
+      run: pytest tests/test_docker.py -v -ra
 
   package-tests:
     runs-on: ubuntu-latest
