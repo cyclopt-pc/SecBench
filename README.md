@@ -33,7 +33,7 @@ Start from a clean virtual environment and install SecBench with all of its
 Python dependencies:
 
 ```bash
-git clone https://github.com/Eleftherk/SecBench.git
+git clone https://github.com/cyclopt-pc/SecBench.git
 cd SecBench
 python3 -m venv .venv
 source .venv/bin/activate

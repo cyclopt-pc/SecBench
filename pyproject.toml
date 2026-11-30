@@ -27,6 +27,11 @@ dependencies = [
     "nvidia-ml-py==13.610.43",
 ]
 
+[project.urls]
+Repository = "https://github.com/cyclopt-pc/SecBench"
+Documentation = "https://github.com/cyclopt-pc/SecBench#readme"
+Issues = "https://github.com/cyclopt-pc/SecBench/issues"
+
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["secbench*", "monitoring_gui*"]
