@@ -33,11 +33,11 @@ Documentation = "https://github.com/cyclopt-pc/SecBench#readme"
 Issues = "https://github.com/cyclopt-pc/SecBench/issues"
 
 [tool.setuptools.packages.find]
-where = ["."]
+where = ["src"]
 include = ["secbench*", "monitoring_gui*"]
 
 [tool.setuptools]
-license-files = ["Licence.txt"]
+license-files = ["LICENSE.txt"]
 
 [tool.setuptools.package-data]
 "secbench" = ["requirements_secbench_docker.txt"]

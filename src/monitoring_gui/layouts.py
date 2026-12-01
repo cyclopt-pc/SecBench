@@ -158,7 +158,7 @@ def make_consumer_panel(broker_host: Optional[str], default_queue: Any):
                     }
                 ),
                 html.Small(
-                    "Set AMQP_URL in monitoring_gui/.env and restart to change the broker.",
+                    "Set AMQP_URL in src/monitoring_gui/.env and restart to change the broker.",
                     style={"color": TEXT_DIM, "fontSize": "11px"}
                 )
             ]),

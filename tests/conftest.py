@@ -6,9 +6,9 @@ import sys
 
 import pytest
 
-# Add the package root to sys.path.
+# Add the package source folder to sys.path.
 repository_root = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(repository_root))
+sys.path.insert(0, str(repository_root / "src"))
 
 
 def pytest_sessionstart():

@@ -97,7 +97,7 @@ To stream telemetry in real time, `SecBench` uses the Advanced Message Queuing P
    For Docker/gVisor runs, the broker must also be reachable from inside the
    container, because the inner SecBench process streams the process-tree
    metrics from there.
-2. **Setup Environment Variables:** Copy [secbench/.env.template](secbench/.env.template) to `secbench/.env` and update the values:
+2. **Setup Environment Variables:** Copy [src/secbench/.env.template](src/secbench/.env.template) to `src/secbench/.env` and update the values:
    ```env
    AMQP_URL=amqps://your-instance-url/vhost
    QUEUE_EXPIRATION_MINUTES=50
@@ -198,8 +198,8 @@ A typical layout:
 
 ```text
 ~/tools/SecBench/             <- the tool (keep it outside cwd)
-├── secbench/.env             <- SecBench settings, set once for all projects
-└── monitoring_gui/.env       <- GUI broker settings
+├── src/secbench/.env         <- SecBench settings, set once for all projects
+└── src/monitoring_gui/.env   <- GUI broker settings
 ~/projects/myproject/
 ├── run_benchmark.py          <- calls SecBench
 └── workload/                 <- cwd
@@ -218,13 +218,13 @@ bm = SecBench(cwd=Path(__file__).parent / "workload")
 results = bm.benchmark_script("python", "main.py", "requirements.txt")
 ```
 
-SecBench's own settings live in the SecBench folder (`secbench/.env`, created
-from `secbench/.env.template`; see
+SecBench's own settings live in the SecBench folder (`src/secbench/.env`,
+created from `src/secbench/.env.template`; see
 [Configuration & AMQP Broker Setup](#configuration--amqp-broker-setup)), not in
 the workload folder. They are needed only for streaming and to change
 `UPDATE_INTERVAL`; without the file, SecBench uses its defaults. Docker/gVisor
 runs pass the values to the container as environment variables, and the file is
-not copied with SecBench. The GUI has its own `monitoring_gui/.env`.
+not copied with SecBench. The GUI has its own `src/monitoring_gui/.env`.
 
 Keep SecBench outside `cwd`: it is the tool, not part of what you measure, and
 its `.env` (broker credentials) must not end up in the copied folder.
@@ -495,7 +495,7 @@ results = bm.benchmark_system() # Stop execution anytime with Ctrl+C
 
 ## Docker Mode Configuration
 
-When the package runs inside a Docker container, `secbench/secbench.py` expects these environment variables:
+When the package runs inside a Docker container, `src/secbench/secbench.py` expects these environment variables:
 
 - `BENCHMARK_MODE` (`script` or `command`; defaults to `script`)
 - `BENCHMARK_COMMAND` (command mode only)
@@ -514,7 +514,7 @@ When the package runs inside a Docker container, `secbench/secbench.py` expects 
 - `UPDATE_INTERVAL` (optional; defaults to 5)
 
 The host-side SecBench sets these when it starts the container; the local
-`secbench/.env` file is not copied into the image. The monitored workload does
+`src/secbench/.env` file is not copied into the image. The monitored workload does
 not receive `AMQP_URL` or `QUEUE_EXPIRATION_MINUTES`.
 
 In that mode, the tool benchmarks the configured script or command, then writes:
@@ -554,7 +554,7 @@ not produce a statistics JSON because the workload did not complete.
 | `Docker-backed monitoring requires a reachable Docker Engine` | Run `docker ps`. Start Docker or fix socket permissions before monitoring container targets or using Docker/gVisor execution. Host-only modes do not require Docker. |
 | `Cannot collect cgroup-v2 telemetry` | Confirm cgroup v2 with `test -f /sys/fs/cgroup/cgroup.controllers`; ensure the Docker user can read the container cgroup files. This is especially important with rootless Docker or a restricted host mount. |
 | `unknown or invalid runtime name: runsc` | Install/register `runsc`, restart Docker, and verify `docker info --format '{{json .Runtimes}}'`. |
-| AMQP connection or queue error | Check `AMQP_URL` and `QUEUE_EXPIRATION_MINUTES` in `secbench/.env`, verify the broker is reachable, or set `streaming_mode=False` for local-only collection. If `secbench-<analysis_id>` already exists with incompatible arguments, choose another ID or explicitly delete that queue after preserving any needed messages. |
+| AMQP connection or queue error | Check `AMQP_URL` and `QUEUE_EXPIRATION_MINUTES` in `src/secbench/.env`, verify the broker is reachable, or set `streaming_mode=False` for local-only collection. If `secbench-<analysis_id>` already exists with incompatible arguments, choose another ID or explicitly delete that queue after preserving any needed messages. |
 | GPU fields are absent | Check `nvidia-smi`; SecBench omits GPU fields when NVML, drivers, or NVIDIA hardware are unavailable. |
 | Node.js or R script fails before monitoring | Confirm `node --version` / `npm --version` or `Rscript --version`, then install the script dependencies. |
 
@@ -793,7 +793,7 @@ The inner process collector writes
 `live_metrics-<analysis_id>.csv` in the same directory.
 
 When live AMQP messages are consumed by the GUI, it writes one flattened file
-per queue as `monitoring_gui/results/<queue_name>.csv`. These GUI files are
+per queue as `src/monitoring_gui/results/<queue_name>.csv`. These GUI files are
 consumer-side copies and are separate from SecBench's local CSV files.
 SecBench owns each `secbench-<analysis_id>` queue and refreshes its expiration
 lease whenever it publishes a metrics batch. The GUI opens queues passively, so
@@ -827,9 +827,9 @@ The visualization view displays the selected charts without summary metric cards
 ### Launching the Dashboard:
 1. After installing SecBench from the repository root, enter the GUI folder:
    ```bash
-   cd monitoring_gui
+   cd src/monitoring_gui
    ```
-2. Copy `.env.example` to `.env` in `monitoring_gui` and configure it with the
+2. Copy `.env.example` to `.env` in `src/monitoring_gui` and configure it with the
    same `AMQP_URL` used by SecBench.
 3. Start the dashboard server:
    ```bash
@@ -840,7 +840,7 @@ The visualization view displays the selected charts without summary metric cards
 5. Select the `secbench-<analysis_id>` queue after the SecBench run has created
    it. The GUI does not create queues itself.
 
-The GUI reads the broker URL only from `monitoring_gui/.env` at startup.
+The GUI reads the broker URL only from `src/monitoring_gui/.env` at startup.
 Change that file and restart the dashboard to switch brokers. The page displays
 only the hostname, with no editable URL field or credentials. Neither `config.json`
 nor a separately exported `AMQP_URL` overrides this setting.
@@ -858,7 +858,7 @@ See [CONTRIBUTORS.md](CONTRIBUTORS.md) for the project contributors.
 ## License
 
 SecBench is distributed under the Apache License 2.0 (`Apache-2.0`).
-See [Licence.txt](Licence.txt) for the full licence text.
+See [LICENSE.txt](LICENSE.txt) for the full licence text.
 
 ## Citation
 
