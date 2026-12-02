@@ -10,6 +10,7 @@ Classes:
 """
 
 import os
+import shlex
 import venv
 import subprocess
 import shutil
@@ -53,10 +54,9 @@ class VenvInstaller:
             print(err)
             return False, err
 
-        # Path to the directory where the virtual environment will be created
-        path_arr = main_script.split('/')
-
-        self.venv_dir = os.path.join(os.getcwd(), *path_arr[:-1], f"venv_{path_arr[-1][:-3]}")
+        # Create the virtual environment next to the script (relative or absolute path)
+        script_name = os.path.splitext(os.path.basename(script))[0]
+        self.venv_dir = os.path.join(os.path.dirname(script), f"venv_{script_name}")
 
         # Create a virtual environment, if it exists it is first cleared
         venv.create(self.venv_dir, with_pip=True, clear=True)
@@ -92,7 +92,8 @@ class VenvInstaller:
 
         # Define the command to benchmark
         python3_venv = os.path.join(self.venv_dir, 'bin', 'python3')
-        self.command = f"{python3_venv} {script}"
+        # Quote paths: benchmark_command splits the command like a shell would.
+        self.command = f"{shlex.quote(python3_venv)} {shlex.quote(script)}"
 
         return success, self.command
 

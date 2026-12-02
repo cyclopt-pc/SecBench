@@ -246,20 +246,17 @@ class DockerManager:
         collect_container_metrics: Real-time monitoring of container resources
     """
 
-    def __init__(self, root_folder_path, execution_environment='docker', cpu_limit=4, mem_limit='8g'):
+    def __init__(self, execution_environment='docker', cpu_limit=4, mem_limit='8g'):
         """
         Initialize the DockerManager.
 
         Args:
-            root_folder_path (str): Defines the build scope, files only within this directory
-              are available for the Dockerfile to include in the image.
             execution_environment (str): The execution environment for the Docker container.
               Defaults to 'docker'. Use 'docker-gvisor' for gVisor runtime.
         """
         # Docker is optional for command, PID, and system monitoring.  Delay
         # connecting to the daemon until a Docker-backed operation is requested.
         self.docker_client = None
-        self.root_folder_path = root_folder_path
         self.runtime = 'runsc' if execution_environment == 'docker-gvisor' else 'runc'
 
         self.cpu_limit = cpu_limit
@@ -464,20 +461,22 @@ class DockerManager:
 
         return dockerfile_path
 
-    def build_docker_image(self, experiment_id, dockerfile_path):
+    def build_docker_image(self, experiment_id, dockerfile_path, context_path):
         """
         Build the Docker image using a Dockerfile.
 
         Args:
             experiment_id (str): The unique identifier for the experiment.
             dockerfile_path (str): The path to the Dockerfile to be used for building the image.
+            context_path (str): Build-context folder; files copied into the
+              image must be inside it.
         """
 
         print(f"Building Docker image for experiment {experiment_id} ...")
 
         client = self._require_docker()
         image, build_logs = client.images.build(
-            path=self.root_folder_path,
+            path=context_path,
             dockerfile=dockerfile_path,
             tag=f'secbench-exp-{experiment_id}',
             forcerm=True,
@@ -784,14 +783,19 @@ class DockerManager:
 
                 # Periodic live CSV export & AMQP streaming flush
                 if (streaming_mode or save_to_file) and (time.time() - last_data_exportation >= update_interval):
+                    exported = False
                     if streaming_mode and hasattr(self, "_send_metrics_to_AMQP"):
                         connection, channel = self._send_metrics_to_AMQP(connection, channel, metrics, amqp_buffer)
+                        exported = True
                     if save_to_file and output_folder:
                         csv_path = os.path.join(
                             output_folder,
                             f"container_metrics-{self.analysis_id}.csv",
                         )
                         save_csv(metrics, csv_path, append=True, start_idx=0)
+                        exported = True
+                    # Start a new chunk after any export so samples are not resent.
+                    if exported:
                         metrics = self._init_container_metrics()
                     last_data_exportation = time.time()
 

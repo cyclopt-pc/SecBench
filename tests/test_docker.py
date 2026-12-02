@@ -36,8 +36,13 @@ class TestSecureDockerfileVersions:
 
         monkeypatch.setattr(bm, "_require_docker", object)
         monkeypatch.setattr(
-            bm, "build_docker_image", lambda analysis_id, path: image
+            bm, "build_docker_image",
+            lambda analysis_id, path, context_path: image
         )
+        context = tmp_path / "build-context"
+        context.mkdir()
+        dockerfile = context / "Dockerfile-grace-test"
+        dockerfile.write_text("FROM scratch\n", encoding="utf-8")
 
         def fake_run(_current_image, _output, _analysis_id, timeout, _env_vars):
             received["timeout"] = timeout
@@ -48,7 +53,7 @@ class TestSecureDockerfileVersions:
         monkeypatch.setattr(bm, "remove_docker_image", lambda value: None)
 
         bm._run_docker_benchmark(
-            "grace-test", "Dockerfile-grace-test", str(tmp_path), {}
+            "grace-test", str(dockerfile), str(tmp_path / "results"), {}, str(context)
         )
 
         assert received["timeout"] == 560
@@ -59,7 +64,6 @@ class TestSecureDockerfileVersions:
     ):
         bm = SecBench(
             cwd=str(tmp_path),
-            root_folder_path=str(tmp_path),
             execution_environment="docker-gvisor",
         )
         expected = (True, "Dockerfile-command", "results-command", b"logs", {})
@@ -98,7 +102,6 @@ class TestSecureDockerfileVersions:
     ):
         bm = SecBench(
             cwd=str(tmp_path),
-            root_folder_path=str(tmp_path),
             execution_environment="docker",
         )
 
@@ -106,7 +109,7 @@ class TestSecureDockerfileVersions:
             bm._validate_setup_script(setup_script)
 
     def test_command_template_uses_fixed_python_and_build_time_setup(self, tmp_path):
-        manager = DockerManager(root_folder_path=str(tmp_path))
+        manager = DockerManager()
         dockerfile = manager.create_dockerfile(
             str(tmp_path),
             "command",
@@ -126,7 +129,7 @@ class TestSecureDockerfileVersions:
         contents = Path(dockerfile).read_text(encoding="utf-8")
         assert "FROM python:3.12-bookworm" in contents
         assert 'ENV BENCHMARK_MODE="command"' in contents
-        assert "COPY experiment ./experiment" in contents
+        assert 'COPY ["experiment", "./experiment"]' in contents
         assert 'RUN cd "experiment" && sh "setup.sh"' in contents
         assert "trap forward_stop TERM INT" in contents
         assert 'kill -TERM \\"$secbench_pid\\"' in contents
@@ -270,7 +273,6 @@ class TestSecureDockerfileVersions:
     ):
         bm = SecBench(
             cwd=str(tmp_path),
-            root_folder_path=str(tmp_path),
             execution_environment="docker-gvisor",
         )
         expected = (True, "Dockerfile-test", "results-test", b"logs", {})
@@ -305,7 +307,6 @@ class TestSecureDockerfileVersions:
     def test_container_script_requires_language_version(self, tmp_path):
         bm = SecBench(
             cwd=str(tmp_path),
-            root_folder_path=str(tmp_path),
             execution_environment="docker",
         )
         with pytest.raises(ValueError, match="language_version"):
@@ -320,7 +321,6 @@ class TestSecureDockerfileVersions:
     ):
         bm = SecBench(
             cwd=str(tmp_path),
-            root_folder_path=str(tmp_path),
             execution_environment="docker",
         )
         received = {}
@@ -343,7 +343,6 @@ class TestSecureDockerfileVersions:
     def test_python_below_39_is_rejected_before_docker_access(self, tmp_path, monkeypatch):
         bm = SecBench(
             cwd=str(tmp_path),
-            root_folder_path=str(tmp_path),
             execution_environment="docker-gvisor",
         )
         docker_accessed = False
@@ -370,7 +369,7 @@ class TestSecureDockerfileVersions:
     def test_non_python_secure_images_use_python_39_helper(
         self, tmp_path, language, language_version
     ):
-        manager = DockerManager(root_folder_path=str(tmp_path))
+        manager = DockerManager()
         dockerfile = manager.create_dockerfile(
             str(tmp_path), language, language_version
         )
@@ -381,7 +380,7 @@ class TestSecureDockerfileVersions:
 
     @pytest.mark.parametrize("language_version", ["3.9", "3.9-slim", "3.12-bookworm"])
     def test_supported_python_secure_versions_generate(self, tmp_path, language_version):
-        manager = DockerManager(root_folder_path=str(tmp_path))
+        manager = DockerManager()
         dockerfile = manager.create_dockerfile(
             str(tmp_path), "python", language_version
         )
@@ -391,6 +390,154 @@ class TestSecureDockerfileVersions:
         assert "trap forward_stop TERM INT" in contents
         assert 'kill -TERM \\"$secbench_pid\\"' in contents
         assert "python3 secbench.py &" in contents
+
+    @pytest.mark.parametrize("template_name", ["Dockerfile-python.j2", "Dockerfile-command.j2"])
+    def test_dockerfile_supports_workspace_names_with_spaces(self, tmp_path, template_name):
+        manager = DockerManager()
+        dockerfile = manager.create_dockerfile(
+            str(tmp_path),
+            "python" if template_name == "Dockerfile-python.j2" else "command",
+            "3.12-bookworm",
+            paths=[
+                {"source": "secbench", "target": "."},
+                {"source": "my project", "target": "./my project"},
+            ],
+            env_variables={},
+            template_name=template_name,
+            template_variables={"setup_script": None, "execution_folder_name": "my project"},
+        )
+
+        contents = Path(dockerfile).read_text(encoding="utf-8")
+        assert 'COPY ["my project", "./my project"]' in contents
+        # Quoted so that chown also returns ownership for folders with spaces.
+        assert '\\"${RESULTS_FOLDER}\\"' in contents
+
+    def test_container_script_builds_from_temporary_context(self, tmp_path, monkeypatch):
+        secbench_module = importlib.import_module("secbench.secbench")
+        package = tmp_path / "package"
+        (package / "utils").mkdir(parents=True)
+        (package / "secbench.py").write_text("# runner\n", encoding="utf-8")
+        (package / "requirements_secbench_docker.txt").write_text("psutil\n", encoding="utf-8")
+        (package / ".env").write_text("AMQP_URL=amqp://secret\n", encoding="utf-8")
+        monkeypatch.setattr(secbench_module, "PACKAGE_DIR", str(package))
+
+        # A workload outside any SecBench checkout, with its script in a subfolder.
+        workload = tmp_path / "outside" / "myapp"
+        (workload / "src").mkdir(parents=True)
+        (workload / "src" / "main.py").write_text("print('hi')\n", encoding="utf-8")
+        (workload / "requirements.txt").write_text("", encoding="utf-8")
+        (workload / "results-old").mkdir()
+        (workload / "Dockerfile-old").write_text("FROM scratch\n", encoding="utf-8")
+
+        bm = SecBench(cwd=str(workload), execution_environment="docker")
+        captured = {}
+
+        def fake_run(analysis_id, dockerfile_path, results_folder_path, env_vars,
+                     context_path=None):
+            del analysis_id, env_vars
+            captured["dockerfile"] = Path(dockerfile_path)
+            captured["context"] = Path(context_path)
+            return True, dockerfile_path, results_folder_path, b"", {}
+
+        monkeypatch.setattr(bm, "_run_docker_benchmark", fake_run)
+
+        bm.benchmark_script(
+            language="python",
+            language_version="3.12",
+            main_script="src/main.py",
+            requirements_file="requirements.txt",
+            analysis_id="context-test",
+        )
+
+        context = captured["context"]
+        try:
+            assert captured["dockerfile"].parent == context
+            assert (context / "secbench" / "secbench.py").is_file()
+            assert (context / "secbench" / "requirements_secbench_docker.txt").is_file()
+            assert not (context / "secbench" / ".env").exists()
+            assert (context / "myapp" / "src" / "main.py").is_file()
+            assert not (context / "myapp" / "results-old").exists()
+            assert not (context / "myapp" / "Dockerfile-old").exists()
+            contents = captured["dockerfile"].read_text(encoding="utf-8")
+            assert 'ENV EXPERIMENT_FILE="./myapp/src/main.py"' in contents
+            assert 'ENV REQUIREMENTS_FILE="./myapp/requirements.txt"' in contents
+            assert 'COPY ["secbench", "."]' in contents
+            assert 'COPY ["myapp", "./myapp"]' in contents
+            assert 'COPY ["requirements_secbench_docker.txt"' not in contents
+            assert "COPY requirements_secbench_docker.txt" not in contents
+        finally:
+            shutil.rmtree(context, ignore_errors=True)
+
+    @pytest.mark.parametrize("main_script", ["../other.py", "/etc/hostname"])
+    def test_container_script_rejects_paths_outside_cwd(
+        self, tmp_path, monkeypatch, main_script
+    ):
+        bm = SecBench(cwd=str(tmp_path), execution_environment="docker")
+
+        def unexpected_docker_access():
+            raise AssertionError("Docker should not be accessed")
+
+        monkeypatch.setattr(bm, "_require_docker", unexpected_docker_access)
+
+        with pytest.raises(ValueError, match="main_script must be inside cwd"):
+            bm.benchmark_script(
+                language="python",
+                language_version="3.12",
+                main_script=main_script,
+                requirements_file="requirements.txt",
+                analysis_id="outside-path",
+            )
+
+    def test_container_rejects_workspace_named_like_secbench_files(self, tmp_path):
+        workload = tmp_path / "utils"
+        workload.mkdir()
+        bm = SecBench(cwd=str(workload), execution_environment="docker")
+
+        with pytest.raises(ValueError, match="clashes with SecBench files"):
+            bm._docker_workspace()
+
+    def test_run_keeps_dockerfile_in_results_and_removes_build_folder(
+        self, tmp_path, monkeypatch
+    ):
+        monkeypatch.setenv("UPDATE_INTERVAL", "7")
+        bm = SecBench(cwd=str(tmp_path), execution_environment="docker")
+        context = tmp_path / "build-context"
+        context.mkdir()
+        dockerfile = context / "Dockerfile-keep"
+        dockerfile.write_text("FROM scratch\n", encoding="utf-8")
+        results = tmp_path / "results-keep"
+        received = {}
+
+        def fake_build(analysis_id, path, context_path=None):
+            del analysis_id, path
+            received["context_path"] = context_path
+            return object()
+
+        monkeypatch.setattr(bm, "_require_docker", object)
+        monkeypatch.setattr(bm, "build_docker_image", fake_build)
+        monkeypatch.setattr(
+            bm, "run_docker_container", lambda *args: (True, object(), b"logs", {})
+        )
+        monkeypatch.setattr(bm, "remove_docker_container", lambda value: None)
+        monkeypatch.setattr(bm, "remove_docker_image", lambda value: None)
+
+        result = bm._run_docker_benchmark(
+            "keep", str(dockerfile), str(results), {}, context_path=str(context)
+        )
+
+        assert received["context_path"] == str(context)
+        assert result[1] == str(results / "Dockerfile-keep")
+        assert (results / "Dockerfile-keep").read_text(encoding="utf-8") == "FROM scratch\n"
+        assert not context.exists()
+        assert bm.update_interval == 7
+
+    def test_container_environment_passes_update_interval(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("UPDATE_INTERVAL", "7")
+        bm = SecBench(cwd=str(tmp_path), execution_environment="docker")
+
+        environment = bm._docker_runtime_environment({}, "script")
+
+        assert environment["UPDATE_INTERVAL"] == "7"
 
 @pytest.mark.skipif(not is_docker_available(), reason="Docker is not available")
 class TestDockerOperations:
@@ -429,7 +576,6 @@ class TestDockerOperations:
         bm = SecBench(
             interval=0.1,
             cwd=str(test_dir),
-            root_folder_path=str(workspace_root),
             execution_environment=execution_environment,
             # Keep this functional test within common CI runner limits. The
             # production defaults intentionally remain 4 CPUs and 8 GB.
@@ -509,7 +655,6 @@ class TestDockerOperations:
         bm = SecBench(
             interval=0.1,
             cwd=str(test_dir),
-            root_folder_path=str(workspace_root),
             execution_environment=execution_environment,
             cpu_limit=1,
             mem_limit="1g",
@@ -570,7 +715,6 @@ class TestDockerOperations:
         bm = SecBench(
             interval=0.1,
             cwd=str(test_dir),
-            root_folder_path=str(workspace_root),
             execution_environment=execution_environment,
             cpu_limit=1,
             mem_limit="1g",
@@ -600,6 +744,137 @@ class TestDockerOperations:
         assert live_csv.is_file()
         assert container_csv.is_file()
         assert statistics_path.is_file()
+
+    @pytest.mark.parametrize(
+        "execution_environment",
+        [
+            "docker",
+            pytest.param(
+                "docker-gvisor",
+                marks=pytest.mark.skipif(
+                    not is_gvisor_available(),
+                    reason="gVisor runsc is not registered with Docker",
+                ),
+            ),
+        ],
+    )
+    def test_script_outside_repository_in_subfolder(
+        self, tmp_path, workloads_dir, execution_environment
+    ):
+        # The workload lives outside the SecBench checkout, in a folder with a space.
+        workload = tmp_path / "outside workload"
+        (workload / "src").mkdir(parents=True)
+        shutil.copy(workloads_dir / "cpu_intensive.py", workload / "src" / "cpu_intensive.py")
+        shutil.copy(workloads_dir / "requirements.txt", workload / "requirements.txt")
+        runtime_name = execution_environment.replace("-", "_")
+        analysis_id = f"test_outside_{runtime_name}_{int(time.time())}"
+        bm = SecBench(
+            interval=0.1,
+            cwd=str(workload),
+            execution_environment=execution_environment,
+            cpu_limit=1,
+            mem_limit="1g",
+        )
+
+        run_success, dockerfile_path, results_folder, _logs, _metrics = bm.benchmark_script(
+            analysis_id=analysis_id,
+            language="python",
+            language_version="3.9-slim",
+            main_script="src/cpu_intensive.py",
+            requirements_file="requirements.txt",
+        )
+
+        assert run_success is True
+        assert Path(dockerfile_path).resolve().parent == Path(results_folder).resolve()
+        assert not list(workload.glob("Dockerfile-*"))
+        success, _stats, meta = bm.load_docker_results(results_folder, analysis_id)
+        assert success is True
+        assert "RESULT:" in meta["std_out"]
+        # The container returns ownership of its results to the host user.
+        live_csv = Path(results_folder) / f"live_metrics-{analysis_id}.csv"
+        assert live_csv.stat().st_uid == os.getuid()
+
+    @pytest.mark.parametrize(
+        "execution_environment",
+        [
+            "docker",
+            pytest.param(
+                "docker-gvisor",
+                marks=pytest.mark.skipif(
+                    not is_gvisor_available(),
+                    reason="gVisor runsc is not registered with Docker",
+                ),
+            ),
+        ],
+    )
+    def test_command_in_folder_with_spaces(self, tmp_path, execution_environment):
+        workload = tmp_path / "my project"
+        workload.mkdir()
+        (workload / "run me.py").write_text("print('SPACES_OK')\n", encoding="utf-8")
+        runtime_name = execution_environment.replace("-", "_")
+        analysis_id = f"test_spaces_{runtime_name}_{int(time.time())}"
+        bm = SecBench(
+            interval=0.1,
+            cwd=str(workload),
+            execution_environment=execution_environment,
+            cpu_limit=1,
+            mem_limit="1g",
+        )
+
+        run_success, _, results_folder, _, _ = bm.benchmark_command(
+            "python3 'run me.py'", analysis_id=analysis_id
+        )
+
+        metadata_path = Path(results_folder) / f"metadata-{analysis_id}.json"
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        assert run_success is True
+        assert metadata["exit_status"] == 0
+        assert "SPACES_OK" in metadata["std_out"]
+        assert metadata_path.stat().st_uid == os.getuid()
+
+    def test_node_script_in_subfolder_docker(self, tmp_path):
+        # package.json at the project root, script in src/: npm installs at the root.
+        project = tmp_path / "node app"
+        (project / "src").mkdir(parents=True)
+        (project / "mylib").mkdir()
+        (project / "package.json").write_text(
+            '{"name": "app", "version": "1.0.0", '
+            '"dependencies": {"mylib": "file:./mylib"}}',
+            encoding="utf-8",
+        )
+        (project / "mylib" / "package.json").write_text(
+            '{"name": "mylib", "version": "1.0.0", "main": "index.js"}', encoding="utf-8"
+        )
+        (project / "mylib" / "index.js").write_text(
+            "module.exports = () => 'from mylib';\n", encoding="utf-8"
+        )
+        (project / "src" / "index.js").write_text(
+            "console.log(require('mylib')());\n", encoding="utf-8"
+        )
+        analysis_id = f"test_node_{int(time.time())}"
+        bm = SecBench(
+            interval=0.1,
+            cwd=str(project),
+            execution_environment="docker",
+            cpu_limit=1,
+            mem_limit="1g",
+        )
+
+        run_success, _, results_folder, logs, _ = bm.benchmark_script(
+            analysis_id=analysis_id,
+            language="node.js",
+            language_version="20",
+            main_script="src/index.js",
+            requirements_file="package.json",
+            env_vars={"NPM_CONFIG_AUDIT": "false", "NPM_CONFIG_FUND": "false"},
+        )
+
+        metadata = json.loads(
+            (Path(results_folder) / f"metadata-{analysis_id}.json").read_text(encoding="utf-8")
+        )
+        assert run_success is True, logs
+        assert metadata["exit_status"] == 0, metadata["err_out"]
+        assert "from mylib" in metadata["std_out"]
 
     def test_targets_pid_plus_container(self, docker_test_env, workloads_dir):
         test_dir = docker_test_env["test_dir"]

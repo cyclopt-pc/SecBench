@@ -10,7 +10,7 @@
 - Support Python, Node.js, and R script workflows.
 - Optional live CSV output and AMQP metric streaming.
 - Optional Docker and gVisor execution support.
-- Lightweight, low-overhead in-process telemetry collection.
+- Lightweight, low-overhead telemetry collection.
 
 ## Requirements by mode
 
@@ -25,7 +25,7 @@ without Docker. Container and GUI features have additional requirements:
 | GPU telemetry | NVIDIA hardware, a compatible driver/NVML installation, and `nvidia-ml-py` (installed with the core package). GPU fields are omitted when unavailable. |
 | Live GUI | An AMQP broker is required only when live streaming is enabled. |
 | Node.js scripts | A supported `node` and `npm` installation. |
-| R scripts | A supported `Rscript` installation and the script's `renv.lock` dependencies. |
+| R scripts | A supported `Rscript` installation, the `renv` R package, and the script's `renv.lock` dependencies. |
 
 ## Installation
 
@@ -94,7 +94,10 @@ sandbox path.
 To stream telemetry in real time, `SecBench` uses the Advanced Message Queuing Protocol (AMQP).
 
 1. **Get an AMQP Connection URL:** Register for a free account on [CloudAMQP](https://www.cloudamqp.com/) or spin up a local RabbitMQ instance.
-2. **Setup Environment Variables:** Copy [secbench/.env.template](secbench/.env.template) to `secbench/.env` and update the values:
+   For Docker/gVisor runs, the broker must also be reachable from inside the
+   container, because the inner SecBench process streams the process-tree
+   metrics from there.
+2. **Setup Environment Variables:** Copy [src/secbench/.env.template](src/secbench/.env.template) to `src/secbench/.env` and update the values:
    ```env
    AMQP_URL=amqps://your-instance-url/vhost
    QUEUE_EXPIRATION_MINUTES=50
@@ -109,13 +112,18 @@ To stream telemetry in real time, `SecBench` uses the Advanced Message Queuing P
    flushes. It is separate from the constructor's floating-point `interval`,
    which controls metric sampling.
 
-AMQP is optional. Set `streaming_mode=False` to collect local files only; in
-that mode `AMQP_URL` is not required. For a local broker, a
-minimal RabbitMQ container can be started with:
+AMQP is optional. With `streaming_mode=False`, `AMQP_URL` is not required;
+`save_to_file` controls local CSV output. For local streaming with GUI queue
+discovery, enable RabbitMQ's management plugin and expose its HTTP API port:
 
 ```bash
-docker run --rm -p 5672:5672 rabbitmq:3
+docker run --rm -p 127.0.0.1:5672:5672 -p 127.0.0.1:15672:15672 rabbitmq:3-management
 ```
+
+For this local broker, use `AMQP_URL=amqp://guest:guest@localhost:5672/%2F`
+in both SecBench and GUI environment files. This `localhost` URL works for host
+runs and the GUI; inside a container, `localhost` is the container itself, so
+use a broker address reachable from containers (for example CloudAMQP).
 
 ---
 
@@ -131,7 +139,6 @@ bm = SecBench(
     cwd=".",
     ishost=True,
     execution_environment="host",
-    root_folder_path=".",
     process_timeout=3600,
     process_warning_timeout=1200,
     cpu_limit=4,
@@ -144,11 +151,10 @@ bm = SecBench(
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `interval` | `float` | `0.1` | Requested delay in seconds between metric-collection iterations. Collection time contributes to the achieved spacing. |
-| `cwd` | `str` | `"."` | Working directory for workload execution and run-specific result directories. |
+| `interval` | `float` | `0.1` | Requested delay in seconds between host command, target, or system collection iterations. Collection time contributes to the achieved spacing. |
+| `cwd` | `str` or path | `"."` | Workload folder: script paths are relative to it, the workload runs in it, and run-specific result directories are created in it. Docker/gVisor runs copy this folder into the image. See [Workload folder](#workload-folder-cwd). |
 | `ishost` | `bool` | `True` | Identifies a host-side instance. SecBench sets this to `False` for its inner secure-container runner. |
 | `execution_environment` | `str` | `"host"` | Execution mode: `"host"`, `"docker"`, or `"docker-gvisor"`. The last selects the `runsc` runtime. |
-| `root_folder_path` | `str` | `"."` | Docker build-context root; files copied into generated images must be inside it. |
 | `process_timeout` | `int` | `3600` | Maximum launched-workload execution time in seconds. |
 | `process_warning_timeout` | `int` | `1200` | Seconds before SecBench emits the long-running-process warning. |
 | `cpu_limit` | `int` or `float` | `4` | CPU quota requested for a SecBench-launched container. |
@@ -156,6 +162,9 @@ bm = SecBench(
 | `exclude_non_aggregated` | `bool` | `False` | Omits per-process identity fields that cannot be meaningfully combined across a process tree. |
 | `save_to_file` | `bool` | `True` | Writes collected telemetry to local CSV files. |
 | `streaming_mode` | `bool` | `False` | Enables outbound push streaming of metrics to the AMQP broker. |
+
+Docker/gVisor execution uses a fixed 0.1-second interval for its inner process
+and outer container collectors; the constructor's `interval` does not change it.
 
 For Docker and gVisor execution, `process_timeout` starts when the inner
 SecBench process launches the workload. The host-side emergency wait starts
@@ -173,11 +182,100 @@ finishes normally.
 
 Import the main class from Python and call the mode you need.
 
+### Workload folder (`cwd`)
+
+`cwd` must be the folder of the project you measure: the workload's script or
+binary and everything it needs. From there on, everything refers to that folder:
+
+- `main_script`, `requirements_file`, `setup_script`, and relative paths inside
+  a command start from `cwd`;
+- the workload runs in `cwd`, and results are written to
+  `<cwd>/results-<analysis_id>/`;
+- Docker/gVisor runs copy only `cwd` into the image, so files outside it are not
+  available to the workload.
+
+A typical layout:
+
+```text
+~/tools/SecBench/             <- the tool (keep it outside cwd)
+├── src/secbench/.env         <- SecBench settings, set once for all projects
+└── src/monitoring_gui/.env   <- GUI broker settings
+~/projects/myproject/
+├── run_benchmark.py          <- calls SecBench
+└── workload/                 <- cwd
+    ├── main.py               <- main_script="main.py"
+    ├── src/helper.py
+    ├── requirements.txt      <- requirements_file="requirements.txt"
+    └── results-<id>/         <- created by SecBench
+```
+
+```python
+# run_benchmark.py
+from pathlib import Path
+from secbench import SecBench
+
+bm = SecBench(cwd=Path(__file__).parent / "workload")
+results = bm.benchmark_script("python", "main.py", "requirements.txt")
+```
+
+SecBench's own settings live in the SecBench folder (`src/secbench/.env`,
+created from `src/secbench/.env.template`; see
+[Configuration & AMQP Broker Setup](#configuration--amqp-broker-setup)), not in
+the workload folder. They are needed only for streaming and to change
+`UPDATE_INTERVAL`; without the file, SecBench uses its defaults. Docker/gVisor
+runs pass the values to the container as environment variables, and the file is
+not copied with SecBench. The GUI has its own `src/monitoring_gui/.env`.
+
+Keep SecBench outside `cwd`: it is the tool, not part of what you measure, and
+its `.env` (broker credentials) must not end up in the copied folder.
+
+A relative `cwd`, including the default `"."`, is relative to the directory you
+start Python from, not to the SecBench installation or to the file you run.
+Use an absolute path or `Path(__file__).parent / "workload"` as above.
+
+For target and system monitoring nothing is launched, so `cwd` only sets where
+results are written.
+
+#### How Docker/gVisor runs use `cwd`
+
+- SecBench copies its own code (without `.env`) and `cwd` into a temporary
+  build folder in the system temp directory (`$TMPDIR`, usually `/tmp`), builds
+  the image from it, and deletes the folder right after the build. The temp
+  directory needs free space roughly equal to the size of `cwd`.
+- `results-*` folders and `Dockerfile-*` files at the top of `cwd` are not
+  copied into the image.
+- The name of the `cwd` folder must not clash with SecBench's own files inside
+  the container (for example `secbench` or `utils`).
+- Only `results-<analysis_id>/` comes back from the container; anything the
+  workload writes elsewhere is deleted with the container. To keep its own
+  files, the workload writes them under `results-$ANALYSIS_ID/` (the
+  `ANALYSIS_ID` environment variable is set in the container):
+
+  ```python
+  import os
+  out = f"results-{os.environ['ANALYSIS_ID']}/workload-output"
+  os.makedirs(out, exist_ok=True)
+  ```
+
+  On the host, files stay wherever the workload writes them.
+- The workload can modify anything under `results-<analysis_id>/`, including
+  `live_metrics-<analysis_id>.csv`, so treat those files as untrusted when the
+  workload is untrusted. `container_metrics-<analysis_id>.csv` is written by
+  the host-side collector.
+
+### Common behaviour
+
 Every benchmark method accepts an optional `analysis_id`. If it is omitted,
 SecBench generates a unique ID. The ID is used in the run directory and output
 filenames; it is not repeated as a column in the metric CSVs. After the call,
 the selected values are available as `bm.analysis_id` and
 `bm.results_folder_path`.
+
+For host execution and monitoring, the returned dictionary contains metric
+samples only when `save_to_file=False` and `streaming_mode=False`. Otherwise,
+samples are exported to CSV/AMQP; to reload the saved process and container
+samples, call `bm.load_metrics_from_csv()` and then `bm.get_raw_results()`
+(host `sys_*` fields are not reloaded).
 
 `benchmark_script()` and `benchmark_command()` select the execution path from the constructor's
 `execution_environment`: `"host"` runs locally, `"docker"` uses standard
@@ -194,15 +292,14 @@ print(f"Exit status: {results['exit_status']}")
 ```
 
 To run an arbitrary command or compatible binary in Docker or gVisor, place
-all required files under `cwd`, which must itself be inside
-`root_folder_path`. SecBench copies that complete workspace through the same
-build-context mechanism used for containerized scripts:
+all required files under `cwd`, which can be anywhere on disk. SecBench copies
+that complete workspace into the image, as it does for containerized scripts,
+and keeps the generated Dockerfile in the results folder:
 
 ```python
 bm = SecBench(
     interval=0.1,
     cwd="command_workspace",
-    root_folder_path=".",
     execution_environment="docker-gvisor",
 )
 run_success, dockerfile_path, results_folder, logs, container_metrics = (
@@ -251,6 +348,17 @@ results = bm.benchmark_script(
 )
 ```
 
+Paths are relative to `cwd` (see [Workload folder](#workload-folder-cwd));
+absolute paths are also accepted on the host.
+`language` must be `"python"`, `"node.js"`, or `"r"`. `requirements_file` is
+the language's dependency file, relative to `cwd`: `requirements.txt` for
+Python, `package.json` for Node.js, or `renv.lock` for R. Node.js and R install
+the dependencies in the folder of that file (`npm install` / `renv::restore()`);
+for Node.js, the main script must be in that folder or a subfolder of it, for
+example `package.json` at the top of `cwd` and `main_script="src/index.js"`.
+SecBench removes the `node_modules`, `renv`, and `.Rprofile` it created and
+keeps ones that already existed (npm may also create `package-lock.json`).
+
 ### 3. Run a script inside an isolated Docker / gVisor container
 ```python
 from secbench import SecBench
@@ -259,7 +367,6 @@ bm = SecBench(
     interval=0.1,
     cwd="workload",
     execution_environment="docker-gvisor",
-    root_folder_path=".",
 )
 run_success, dockerfile_path, results_folder_path, container_logs, container_metrics = bm.benchmark_script(
     analysis_id="secure-script-1",
@@ -273,12 +380,21 @@ run_success, dockerfile_path, results_folder_path, container_logs, container_met
 Python Docker and gVisor workloads must select Python 3.9 or newer. SecBench
 rejects older Python image versions before starting a Docker build because the
 dependencies installed in the secure image no longer support Python 3.8.
+For container scripts, `main_script` and `requirements_file` must be inside
+`cwd` (subfolders are allowed), because only `cwd` is copied into the image;
+see [How Docker/gVisor runs use `cwd`](#how-dockergvisor-runs-use-cwd).
+`language_version` is the tag of the `python`, `node`, or `rocker/r-ver` base
+image.
 
 ### 4. Monitor existing process and container targets
 
-The same method covers PID-only, container-only, and combined monitoring:
+The same method covers PID-only, container-only, and combined monitoring.
 
 ```python
+from secbench import SecBench
+
+bm = SecBench(interval=0.1, save_to_file=False)
+
 # Existing PID trees
 results = bm.benchmark_targets(
     pids=[1234, 5678],
@@ -295,7 +411,7 @@ results = bm.benchmark_targets(
 # Host PID trees and containers in one sampling loop
 results = bm.benchmark_targets(
     pids=[1234],
-    containers=["my-container"],
+    containers=["app-1", "app-2"],
     analysis_id="combined-targets-1",
 )
 ```
@@ -314,7 +430,9 @@ results["aggregated_metrics"]  # compatible PID + container calculations
 The container fields are present only when at least one requested container is
 accessible. Each selected container receives a name-qualified field of the form
 `container_<safe_name>_metrics` in addition to the existing `container_metrics`
-sum. `aggregated_metrics["memory_total_estimate"]` is
+sum. Each raw telemetry field above is a list of samples.
+`results["aggregated_metrics"][0]["memory_total_estimate"]` reads the first
+aggregate RAM estimate when samples are available. This estimate is
 defined as process PSS plus container `memory.current`; it is an estimate, not
 RSS or VMS. SecBench rejects a monitored PID that is already inside a selected
 container to avoid double counting.
@@ -377,7 +495,7 @@ results = bm.benchmark_system() # Stop execution anytime with Ctrl+C
 
 ## Docker Mode Configuration
 
-When the package runs inside a Docker container, `secbench/secbench.py` expects these environment variables:
+When the package runs inside a Docker container, `src/secbench/secbench.py` expects these environment variables:
 
 - `BENCHMARK_MODE` (`script` or `command`; defaults to `script`)
 - `BENCHMARK_COMMAND` (command mode only)
@@ -393,6 +511,11 @@ When the package runs inside a Docker container, `secbench/secbench.py` expects 
 - `STREAMING_MODE` (optional)
 - `AMQP_URL` (optional)
 - `QUEUE_EXPIRATION_MINUTES` (optional; defaults to 50)
+- `UPDATE_INTERVAL` (optional; defaults to 5)
+
+The host-side SecBench sets these when it starts the container; the local
+`src/secbench/.env` file is not copied into the image. The monitored workload does
+not receive `AMQP_URL` or `QUEUE_EXPIRATION_MINUTES`.
 
 In that mode, the tool benchmarks the configured script or command, then writes:
 
@@ -431,7 +554,7 @@ not produce a statistics JSON because the workload did not complete.
 | `Docker-backed monitoring requires a reachable Docker Engine` | Run `docker ps`. Start Docker or fix socket permissions before monitoring container targets or using Docker/gVisor execution. Host-only modes do not require Docker. |
 | `Cannot collect cgroup-v2 telemetry` | Confirm cgroup v2 with `test -f /sys/fs/cgroup/cgroup.controllers`; ensure the Docker user can read the container cgroup files. This is especially important with rootless Docker or a restricted host mount. |
 | `unknown or invalid runtime name: runsc` | Install/register `runsc`, restart Docker, and verify `docker info --format '{{json .Runtimes}}'`. |
-| AMQP connection or queue error | Check `AMQP_URL` and `QUEUE_EXPIRATION_MINUTES` in `secbench/.env`, verify the broker is reachable, or set `streaming_mode=False` for local-only collection. If `secbench-<analysis_id>` already exists with incompatible arguments, choose another ID or explicitly delete that queue after preserving any needed messages. |
+| AMQP connection or queue error | Check `AMQP_URL` and `QUEUE_EXPIRATION_MINUTES` in `src/secbench/.env`, verify the broker is reachable, or set `streaming_mode=False` for local-only collection. If `secbench-<analysis_id>` already exists with incompatible arguments, choose another ID or explicitly delete that queue after preserving any needed messages. |
 | GPU fields are absent | Check `nvidia-smi`; SecBench omits GPU fields when NVML, drivers, or NVIDIA hardware are unavailable. |
 | Node.js or R script fails before monitoring | Confirm `node --version` / `npm --version` or `Rscript --version`, then install the script dependencies. |
 
@@ -520,7 +643,7 @@ with `exclude_non_aggregated=True`.
 
 Tgt records combined values under `container_metrics_*` and each container
 separately under `container_{name}_metrics_*`; D/G records the compact fields
-shown in the local `container_metrics.csv`.
+shown in the local `container_metrics-<analysis_id>.csv`.
 
 | Metric | Target CSV field |
 |---|---|
@@ -670,7 +793,7 @@ The inner process collector writes
 `live_metrics-<analysis_id>.csv` in the same directory.
 
 When live AMQP messages are consumed by the GUI, it writes one flattened file
-per queue as `monitoring_gui/results/<queue_name>.csv`. These GUI files are
+per queue as `src/monitoring_gui/results/<queue_name>.csv`. These GUI files are
 consumer-side copies and are separate from SecBench's local CSV files.
 SecBench owns each `secbench-<analysis_id>` queue and refreshes its expiration
 lease whenever it publishes a metrics batch. The GUI opens queues passively, so
@@ -687,7 +810,7 @@ inner-process data:
 | File | Actual top-level contents |
 |---|---|
 | `statistics-<analysis_id>.json` | `timeseries` (timestamps, normalized CPU, RSS and USS), `numericals` (execution time and CPU, memory, and I/O summaries), `metadata`, and `raw` telemetry. |
-| `metadata-<analysis_id>.json` | Written for command, host-script, and secure-script execution. Contains `target_process_pid`, `execution_start`, `execution_end`, `exit_status`, `std_out`, `err_out`, `terminated`, and `skip_benchmarking`. |
+| `metadata-<analysis_id>.json` | Written for command, host-script, and secure script/command execution. Contains `target_process_pid`, `execution_start`, `execution_end`, `exit_status`, `std_out`, `err_out`, `terminated`, and `skip_benchmarking`. |
 
 No `result-<analysis_id>.json` file is produced.
 
@@ -704,18 +827,20 @@ The visualization view displays the selected charts without summary metric cards
 ### Launching the Dashboard:
 1. After installing SecBench from the repository root, enter the GUI folder:
    ```bash
-   cd monitoring_gui
+   cd src/monitoring_gui
    ```
-2. Configure `monitoring_gui/.env` with the same `AMQP_URL` used by SecBench.
+2. Copy `.env.example` to `.env` in `src/monitoring_gui` and configure it with the
+   same `AMQP_URL` used by SecBench.
 3. Start the dashboard server:
    ```bash
    python3 run_gui.py
    ```
-4. Access the reactive visual dashboard in your browser at `http://localhost:8050`.
+4. Open the URL printed in the terminal, normally `http://127.0.0.1:8050`.
+   The GUI can select another port if 8050 is occupied.
 5. Select the `secbench-<analysis_id>` queue after the SecBench run has created
    it. The GUI does not create queues itself.
 
-The GUI reads the broker URL only from `monitoring_gui/.env` at startup.
+The GUI reads the broker URL only from `src/monitoring_gui/.env` at startup.
 Change that file and restart the dashboard to switch brokers. The page displays
 only the hostname, with no editable URL field or credentials. Neither `config.json`
 nor a separately exported `AMQP_URL` overrides this setting.
@@ -733,9 +858,9 @@ See [CONTRIBUTORS.md](CONTRIBUTORS.md) for the project contributors.
 ## License
 
 SecBench is distributed under the Apache License 2.0 (`Apache-2.0`).
-See [Licence.txt](Licence.txt) for the full licence text.
+See [LICENSE.txt](LICENSE.txt) for the full licence text.
 
 ## Citation
 
-Until an immutable release or DOI is created, cite the exact commit used for
-your work and include the project name, version, and repository URL.
+If you use SecBench, please cite version v1.0.0:
+<https://github.com/cyclopt-pc/SecBench/tree/v1.0.0>.

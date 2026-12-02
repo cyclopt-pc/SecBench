@@ -37,7 +37,7 @@ try:
     BROKER_HOST = parse_broker_url(AMQP_URL).hostname
 except ValueError:
     BROKER_CONFIG_ERROR = (
-        "Set a valid AMQP_URL in monitoring_gui/.env and restart the dashboard."
+        "Set a valid AMQP_URL in src/monitoring_gui/.env and restart the dashboard."
     )
 DEFAULT_QUEUE = config.get("default_queue", None)
 DEFAULT_CPUS = config.get("available_cpus", 2)
