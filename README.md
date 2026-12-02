@@ -862,5 +862,5 @@ See [LICENSE.txt](LICENSE.txt) for the full licence text.
 
 ## Citation
 
-Until an immutable release or DOI is created, cite the exact commit used for
-your work and include the project name, version, and repository URL.
+If you use SecBench, please cite version v1.0.0:
+<https://github.com/cyclopt-pc/SecBench/tree/v1.0.0>.
