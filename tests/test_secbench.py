@@ -9,8 +9,10 @@ import os
 from pathlib import Path
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
+import threading
 import time
 from types import SimpleNamespace
 
@@ -179,10 +181,10 @@ class TestBenchmarkCommand:
             process_timeout=30,
             process_warning_timeout=30,
         )
-        monkeypatch.setattr(secbench_module.multiprocessing, "Manager", FakeManager)
+        monkeypatch.setattr(secbench_module._MP_CONTEXT, "Manager", FakeManager)
         bm._init_shared_dict()
         monkeypatch.setattr(bm, "_init_shared_dict", lambda: None)
-        monkeypatch.setattr(secbench_module.multiprocessing, "Process", FakeMonitor)
+        monkeypatch.setattr(secbench_module._MP_CONTEXT, "Process", FakeMonitor)
         monkeypatch.setattr(
             secbench_module.psutil, "Popen", lambda *args, **kwargs: fake_process
         )
@@ -604,7 +606,7 @@ class TestBenchmarkTargets:
             })
 
         secbench_module = importlib.import_module("secbench.secbench")
-        monkeypatch.setattr(secbench_module.multiprocessing, "Process", FakeMonitor)
+        monkeypatch.setattr(secbench_module._MP_CONTEXT, "Process", FakeMonitor)
         monkeypatch.setattr(bm, "_init_shared_dict", local_shared_dict)
         monkeypatch.setattr(bm, "_wait_for_pid_exit", interrupting_wait)
 
@@ -735,6 +737,176 @@ class TestBenchmarkSystem:
         assert "sys_cpu_times" in results
         assert "sys_virtual_memory" in results
         assert "sys_disk_io_counters" in results
+
+
+CTRL_C_RUNNER = """
+import json
+import os
+import sys
+
+from secbench import SecBench
+
+
+def main():
+    mode, workdir = sys.argv[1], sys.argv[2]
+    # The package .env is loaded with override=True at import time, so set the
+    # interval afterwards. No periodic save can happen during the test: every
+    # sample in the CSV must come from the final save after Ctrl+C.
+    os.environ["UPDATE_INTERVAL"] = "60"
+    bm = SecBench(interval=0.05, cwd=workdir, save_to_file=True)
+    if mode == "system":
+        results = bm.benchmark_system(analysis_id="ctrlc")
+    else:
+        results = bm.benchmark_command(sys.argv[3], analysis_id="ctrlc")
+    print("RESULT " + json.dumps({
+        "terminated": results.get("terminated"),
+        "exit_status": results.get("exit_status"),
+    }), flush=True)
+
+
+# Required where multiprocessing re-imports the main script in new processes
+# (forkserver, the Linux default from Python 3.14, and spawn on macOS/Windows).
+if __name__ == "__main__":
+    main()
+"""
+
+
+def _run_and_press_ctrl_c(tmp_path, mode, command=None, ready_text="Starting"):
+    """Start SecBench in its own process group and send Ctrl+C like a terminal.
+
+    A terminal delivers SIGINT to every process in the foreground group, so
+    SecBench's collector and the measured command receive it too.
+    """
+    runner = tmp_path / "ctrl_c_runner.py"
+    runner.write_text(CTRL_C_RUNNER, encoding="utf-8")
+    log_path = tmp_path / "ctrl_c_output.log"
+    env = dict(
+        os.environ,
+        PYTHONUNBUFFERED="1",
+        MPLBACKEND="Agg",
+        PYTHONPATH=os.pathsep.join(
+            [str(Path(__file__).resolve().parent.parent / "src"),
+             os.environ.get("PYTHONPATH", "")]
+        ),
+    )
+    args = [sys.executable, str(runner), mode, str(tmp_path)]
+    if command is not None:
+        args.append(command)
+    with open(log_path, "w", encoding="utf-8") as log:
+        process = subprocess.Popen(
+            args, stdout=log, stderr=subprocess.STDOUT, env=env,
+            start_new_session=True,
+        )
+    try:
+        deadline = time.monotonic() + 60
+        while ready_text not in log_path.read_text(encoding="utf-8"):
+            assert process.poll() is None, log_path.read_text(encoding="utf-8")
+            assert time.monotonic() < deadline, "SecBench did not start"
+            time.sleep(0.1)
+        time.sleep(2)  # collect some samples before stopping
+        stop_ms = time.time() * 1000
+        os.killpg(process.pid, signal.SIGINT)
+        try:
+            process.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            pytest.fail("SecBench did not exit after one Ctrl+C:\n"
+                        + log_path.read_text(encoding="utf-8"))
+    finally:
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+    return log_path.read_text(encoding="utf-8"), stop_ms
+
+
+def _assert_complete_csv(tmp_path, stop_ms, output):
+    csv_path = tmp_path / "results-ctrlc" / "live_metrics-ctrlc.csv"
+    assert csv_path.exists(), f"No CSV saved after Ctrl+C:\n{output}"
+    with open(csv_path, newline="", encoding="utf-8") as csv_file:
+        rows = list(csv.DictReader(csv_file))
+    assert rows, output
+    # The final save must include the samples up to the moment of Ctrl+C.
+    assert float(rows[-1]["sample_milliseconds"]) >= stop_ms - 1500, output
+    assert "Traceback" not in output, output
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Needs POSIX process groups")
+class TestCtrlC:
+    def test_system_monitoring_saves_every_sample(self, tmp_path):
+        output, stop_ms = _run_and_press_ctrl_c(
+            tmp_path, "system", ready_text="Starting system monitoring")
+
+        _assert_complete_csv(tmp_path, stop_ms, output)
+
+    def test_command_stops_after_one_ctrl_c_and_saves(self, tmp_path):
+        output, stop_ms = _run_and_press_ctrl_c(
+            tmp_path, "command", "sleep 60", ready_text="Starting target process")
+
+        _assert_complete_csv(tmp_path, stop_ms, output)
+        assert "Interrupted (Ctrl+C)" in output
+        assert 'RESULT {"terminated": true, "exit_status": -1}' in output
+        metadata = json.loads(
+            (tmp_path / "results-ctrlc" / "metadata-ctrlc.json").read_text(encoding="utf-8"))
+        assert metadata["terminated"] is True
+        assert metadata["exit_status"] == -1
+
+    def test_command_that_ignores_ctrl_c_is_stopped_and_saved(self, tmp_path):
+        output, stop_ms = _run_and_press_ctrl_c(
+            tmp_path, "command", "sh -c 'trap \"\" INT; sleep 60'",
+            ready_text="Starting target process")
+
+        _assert_complete_csv(tmp_path, stop_ms, output)
+        assert 'RESULT {"terminated": true, "exit_status": -1}' in output
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="fork is used on Linux only")
+class TestHelperProcessStartMethod:
+    """SecBench starts its own processes with fork on Linux on every Python
+    version; Python 3.14 changed the Linux default to forkserver."""
+
+    def test_linux_uses_fork(self):
+        secbench_module = importlib.import_module("secbench.secbench")
+        assert secbench_module._MP_CONTEXT.get_start_method() == "fork"
+
+    def test_script_without_main_guard_runs(self, tmp_path):
+        """Under forkserver, a script without the __main__ guard crashes when
+        SecBench starts its Manager process."""
+        script = tmp_path / "no_guard.py"
+        script.write_text(
+            "from secbench import SecBench\n"
+            f"bm = SecBench(interval=0.05, cwd={str(tmp_path)!r}, save_to_file=False)\n"
+            "results = bm.benchmark_command('sleep 0.5')\n"
+            "print('EXIT', results['exit_status'])\n",
+            encoding="utf-8",
+        )
+        env = dict(
+            os.environ,
+            MPLBACKEND="Agg",
+            PYTHONPATH=os.pathsep.join(
+                [str(Path(__file__).resolve().parent.parent / "src"),
+                 os.environ.get("PYTHONPATH", "")]
+            ),
+        )
+        completed = subprocess.run(
+            [sys.executable, str(script)], capture_output=True, text=True,
+            env=env, timeout=60, check=False,
+        )
+
+        assert completed.returncode == 0, completed.stdout + completed.stderr
+        assert "EXIT 0" in completed.stdout
+
+    def test_unpicklable_attribute_does_not_block_collector(self, tmp_path):
+        """Under forkserver the SecBench object is pickled to start the
+        collector; a Docker client (here a lock) cannot be pickled."""
+        bm = SecBench(interval=0.05, cwd=str(tmp_path), save_to_file=False)
+        bm.docker_client = threading.Lock()
+        target = subprocess.Popen(["sleep", "30"])
+        try:
+            results = bm.benchmark_targets(pids=[target.pid], duration=1)
+        finally:
+            target.kill()
+            target.wait()
+
+        assert results["sample_milliseconds"]
 
 
 class TestStatistics:

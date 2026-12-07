@@ -60,6 +60,17 @@ load_dotenv(dotenv_path=os.path.join(os.path.dirname(__file__), '.env'), overrid
 # SecBench's own files, copied into every Docker/gVisor build context.
 PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__))
 
+# How SecBench starts its own helper processes (collector and Manager).
+# On Linux, always "fork": Python's default up to 3.13. From 3.14 Linux defaults
+# to "forkserver", which re-runs the user's main script and must pickle the
+# SecBench object; a Docker client cannot be pickled. macOS and Windows keep
+# Python's default ("spawn"): fork is unsafe on macOS and absent on Windows.
+# The module itself is used there so the user's set_start_method() still works.
+if sys.platform.startswith("linux"):
+    _MP_CONTEXT = multiprocessing.get_context("fork")
+else:
+    _MP_CONTEXT = multiprocessing
+
 
 class _ContainerStopRequested(Exception):
     """Interrupt a container workload so SecBench can flush its outputs."""
@@ -428,7 +439,7 @@ class SecBench(DockerManager):
             shared_process_dict_template["sys_gpu"] = deque([])
             shared_process_dict_template["gpu_process"] = deque([])
 
-        manager = multiprocessing.Manager()
+        manager = _MP_CONTEXT.Manager()
         self.shared_process_dict = manager.dict(shared_process_dict_template)
 
     def install_R_dependencies(self, main_script, requirements_file):
@@ -872,7 +883,7 @@ class SecBench(DockerManager):
 
         # Start the monitoring processes
         print("Starting monitoring processes")
-        hardware_usage_monitor = multiprocessing.Process(target = self.collect_hardware_usage)
+        hardware_usage_monitor = _MP_CONTEXT.Process(target=self._run_hardware_collector)
         # network_usage_monitor = multiprocessing.Process(target = self.collect_network_usage)
 
         hardware_usage_monitor.start()
@@ -935,7 +946,9 @@ class SecBench(DockerManager):
         # Wait for the target process to finish
         try:
             outdata, errdata = master_process.communicate(timeout=self.process_timeout)
-        except (subprocess.TimeoutExpired, _ContainerStopRequested) as stop_error:
+        except (subprocess.TimeoutExpired, _ContainerStopRequested, KeyboardInterrupt) as stop_error:
+            if isinstance(stop_error, KeyboardInterrupt):
+                print("\nCtrl+C received — stopping the target process")
             termination_mode = self._terminate_process_tree(master_process)
             try:
                 outdata, errdata = master_process.communicate(timeout=1)
@@ -954,10 +967,12 @@ class SecBench(DockerManager):
             self.shared_process_dict['terminated'] = True
             self.shared_process_dict['std_out'] = outdata
             self.shared_process_dict['err_out'] = errdata
-            stop_reason = (
-                "Timed-out" if isinstance(stop_error, subprocess.TimeoutExpired)
-                else "Container-stopped"
-            )
+            if isinstance(stop_error, subprocess.TimeoutExpired):
+                stop_reason = "Timed-out"
+            elif isinstance(stop_error, KeyboardInterrupt):
+                stop_reason = "Interrupted (Ctrl+C)"
+            else:
+                stop_reason = "Container-stopped"
             print(f"{stop_reason} process tree termination: {termination_mode}")
         else:
             outdata = self._decode_subprocess_output(outdata)
@@ -1071,8 +1086,8 @@ class SecBench(DockerManager):
 
         # Start the monitoring process — skip the PID spin-wait
         print("Starting system monitoring (press Ctrl+C to stop)")
-        hardware_usage_monitor = multiprocessing.Process(
-            target=self.collect_hardware_usage,
+        hardware_usage_monitor = _MP_CONTEXT.Process(
+            target=self._run_hardware_collector,
             kwargs={"system_only": True}
         )
         hardware_usage_monitor.start()
@@ -1172,8 +1187,8 @@ class SecBench(DockerManager):
         self._validate_target_sources_do_not_overlap(valid_pids, containers)
 
         print("Starting unified single-loop hardware monitoring")
-        hardware_usage_monitor = multiprocessing.Process(
-            target=self.collect_hardware_usage,
+        hardware_usage_monitor = _MP_CONTEXT.Process(
+            target=self._run_hardware_collector,
             kwargs={"system_only": False, "target_containers": containers}
         )
         hardware_usage_monitor.start()
@@ -1478,6 +1493,16 @@ class SecBench(DockerManager):
 
         description = f"{container_name} ({container_id}): {reason} ({status})"
         return permanent, description
+
+    def _run_hardware_collector(self, **kwargs):
+        """Entry point of the collector child process.
+
+        A terminal sends Ctrl+C to every process in its foreground group. The
+        collector ignores it so it can still save its last CSV/AMQP batch; the
+        main process handles Ctrl+C and stops the collector via ``exit_status``.
+        """
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        self.collect_hardware_usage(**kwargs)
 
     def collect_hardware_usage(self, system_only=False, target_containers=None):
         ''' Collects the process resource usage of CPU, RAM and I/O counters '''
@@ -2347,7 +2372,12 @@ class SecBench(DockerManager):
             ]))
 
     def _target_process_exited(self):
-        return self.shared_process_dict['exit_status'] is not None
+        try:
+            return self.shared_process_dict['exit_status'] is not None
+        except (EOFError, ConnectionError):
+            # The main process and its Manager are gone (e.g. a second Ctrl+C):
+            # stop sampling so the collector can still save what it has.
+            return True
 
     def _setup_secbench(self):
         ''' Setup the SecBench environment '''

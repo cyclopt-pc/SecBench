@@ -539,6 +539,59 @@ class TestSecureDockerfileVersions:
 
         assert environment["UPDATE_INTERVAL"] == "7"
 
+
+class TestDockerCtrlC:
+    def test_ctrl_c_stops_container_gracefully(self, tmp_path, monkeypatch):
+        """Ctrl+C must stop the container with SIGTERM so SecBench inside it
+        saves its data, instead of letting cleanup force-remove it."""
+        manager = DockerManager()
+        stop_calls = []
+
+        class FakeContainer:
+            id = "fake-container"
+
+            def wait(self, timeout=None):
+                raise KeyboardInterrupt()
+
+            def stop(self, timeout=None):
+                stop_calls.append(timeout)
+
+        container = FakeContainer()
+        client = type("FakeClient", (), {})()
+        client.containers = type("FakeContainers", (), {
+            "run": lambda _self, **_kwargs: container,
+        })()
+        monkeypatch.setattr(manager, "_require_docker", lambda: client)
+
+        metrics_stopped = threading.Event()
+
+        def fake_collect(_container, interval=0.1, stop_event=None, output_folder=None):
+            stop_event.wait(5)
+            metrics_stopped.set()
+            return {"samples": []}
+
+        monkeypatch.setattr(manager, "collect_container_metrics", fake_collect)
+        monkeypatch.setattr(
+            manager, "get_container_metadata", lambda _container, _timed_out=False: (True, b"logs")
+        )
+        image = type("FakeImage", (), {"id": "fake-image"})()
+
+        try:
+            run_success, returned, logs, metrics = manager.run_docker_container(
+                image, str(tmp_path / "results"), "ctrlc", timeout=60
+            )
+        except KeyboardInterrupt:
+            # Fail this test instead of aborting the whole pytest session.
+            pytest.fail("Ctrl+C escaped run_docker_container without stopping the container")
+
+        assert stop_calls == [30]
+        assert run_success is False
+        assert returned is container
+        assert logs == b"logs"
+        assert metrics_stopped.is_set()
+        assert metrics == {"samples": []}
+
+
 @pytest.mark.skipif(not is_docker_available(), reason="Docker is not available")
 class TestDockerOperations:
     @pytest.fixture

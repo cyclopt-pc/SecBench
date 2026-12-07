@@ -1107,9 +1107,16 @@ class DockerManager:
 
         # Wait for the container to finish
         timed_out = False
+        interrupted = False
         try:
             result = container.wait(timeout=timeout)
             print('Container result:', result)
+        except KeyboardInterrupt:
+            # Stop gracefully: SecBench inside the container turns SIGTERM into
+            # a clean stop and saves its data before the container is removed.
+            print("\nCtrl+C received — stopping the container")
+            container.stop(timeout=30)
+            interrupted = True
         except Exception as e:
             print(f"Container Timed out: {e}")
             # Use stop() instead of kill() to allow trap cleanup to run
@@ -1129,6 +1136,8 @@ class DockerManager:
 
         # Get logs
         run_success, logs = self.get_container_metadata(container, timed_out)
+        if interrupted:
+            run_success = False
 
         return run_success, container, logs, metrics
 

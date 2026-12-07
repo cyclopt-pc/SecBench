@@ -182,6 +182,12 @@ finishes normally.
 
 Import the main class from Python and call the mode you need.
 
+Call SecBench inside an `if __name__ == "__main__":` block, as the examples
+below do. SecBench runs helper processes; on macOS and Windows, Python starts
+them by re-running your main script, and the guard stops that re-run from
+starting the benchmark again. On Linux, SecBench always starts them with
+`fork`, so the guard is optional there but harmless.
+
 ### Workload folder (`cwd`)
 
 `cwd` must be the folder of the project you measure: the workload's script or
@@ -214,8 +220,9 @@ A typical layout:
 from pathlib import Path
 from secbench import SecBench
 
-bm = SecBench(cwd=Path(__file__).parent / "workload")
-results = bm.benchmark_script("python", "main.py", "requirements.txt")
+if __name__ == "__main__":
+    bm = SecBench(cwd=Path(__file__).parent / "workload")
+    results = bm.benchmark_script("python", "main.py", "requirements.txt")
 ```
 
 SecBench's own settings live in the SecBench folder (`src/secbench/.env`,
@@ -282,13 +289,20 @@ samples, call `bm.load_metrics_from_csv()` and then `bm.get_raw_results()`
 Docker, and `"docker-gvisor"` uses the registered `runsc` runtime. Container
 script execution additionally requires `language_version`.
 
+Pressing Ctrl+C stops a run without losing samples. For scripts and commands,
+SecBench stops the measured process tree (or gracefully stops the container),
+saves the remaining CSV samples and the metadata, and returns the results with
+`terminated` set to `True`. System and target monitoring, which normally end
+with Ctrl+C, also save every sample before returning.
+
 ### 1. Benchmark a standalone shell command
 ```python
 from secbench import SecBench
 
-bm = SecBench(interval=0.1)
-results = bm.benchmark_command("python3 my_script.py", analysis_id="command-1")
-print(f"Exit status: {results['exit_status']}")
+if __name__ == "__main__":
+    bm = SecBench(interval=0.1)
+    results = bm.benchmark_command("python3 my_script.py", analysis_id="command-1")
+    print(f"Exit status: {results['exit_status']}")
 ```
 
 To run an arbitrary command or compatible binary in Docker or gVisor, place
@@ -297,18 +311,21 @@ that complete workspace into the image, as it does for containerized scripts,
 and keeps the generated Dockerfile in the results folder:
 
 ```python
-bm = SecBench(
-    interval=0.1,
-    cwd="command_workspace",
-    execution_environment="docker-gvisor",
-)
-run_success, dockerfile_path, results_folder, logs, container_metrics = (
-    bm.benchmark_command(
-        command="./bin/application --config config.json",
-        analysis_id="command-1",
-        setup_script="setup.sh",
+from secbench import SecBench
+
+if __name__ == "__main__":
+    bm = SecBench(
+        interval=0.1,
+        cwd="command_workspace",
+        execution_environment="docker-gvisor",
     )
-)
+    run_success, dockerfile_path, results_folder, logs, container_metrics = (
+        bm.benchmark_command(
+            command="./bin/application --config config.json",
+            analysis_id="command-1",
+            setup_script="setup.sh",
+        )
+    )
 ```
 
 Containerized command mode uses SecBench's fixed `python:3.12-bookworm` base.
@@ -339,13 +356,14 @@ host command execution rather than being run implicitly on the host.
 ```python
 from secbench import SecBench
 
-bm = SecBench(interval=0.1, cwd="workload")
-results = bm.benchmark_script(
-    language="python",
-    main_script="main.py",
-    requirements_file="requirements.txt",
-    analysis_id="host-script-1",
-)
+if __name__ == "__main__":
+    bm = SecBench(interval=0.1, cwd="workload")
+    results = bm.benchmark_script(
+        language="python",
+        main_script="main.py",
+        requirements_file="requirements.txt",
+        analysis_id="host-script-1",
+    )
 ```
 
 Paths are relative to `cwd` (see [Workload folder](#workload-folder-cwd));
@@ -363,18 +381,19 @@ keeps ones that already existed (npm may also create `package-lock.json`).
 ```python
 from secbench import SecBench
 
-bm = SecBench(
-    interval=0.1,
-    cwd="workload",
-    execution_environment="docker-gvisor",
-)
-run_success, dockerfile_path, results_folder_path, container_logs, container_metrics = bm.benchmark_script(
-    analysis_id="secure-script-1",
-    language="python",
-    language_version="3.9-slim",
-    main_script="main.py",
-    requirements_file="requirements.txt",
-)
+if __name__ == "__main__":
+    bm = SecBench(
+        interval=0.1,
+        cwd="workload",
+        execution_environment="docker-gvisor",
+    )
+    run_success, dockerfile_path, results_folder_path, container_logs, container_metrics = bm.benchmark_script(
+        analysis_id="secure-script-1",
+        language="python",
+        language_version="3.9-slim",
+        main_script="main.py",
+        requirements_file="requirements.txt",
+    )
 ```
 
 Python Docker and gVisor workloads must select Python 3.9 or newer. SecBench
@@ -393,27 +412,28 @@ The same method covers PID-only, container-only, and combined monitoring.
 ```python
 from secbench import SecBench
 
-bm = SecBench(interval=0.1, save_to_file=False)
+if __name__ == "__main__":
+    bm = SecBench(interval=0.1, save_to_file=False)
 
-# Existing PID trees
-results = bm.benchmark_targets(
-    pids=[1234, 5678],
-    analysis_id="pid-targets-1",
-)
+    # Existing PID trees
+    results = bm.benchmark_targets(
+        pids=[1234, 5678],
+        analysis_id="pid-targets-1",
+    )
 
-# Existing containers
-results = bm.benchmark_targets(
-    containers=["app-1", "app-2"],
-    duration=30,
-    analysis_id="container-targets-1",
-)
+    # Existing containers
+    results = bm.benchmark_targets(
+        containers=["app-1", "app-2"],
+        duration=30,
+        analysis_id="container-targets-1",
+    )
 
-# Host PID trees and containers in one sampling loop
-results = bm.benchmark_targets(
-    pids=[1234],
-    containers=["app-1", "app-2"],
-    analysis_id="combined-targets-1",
-)
+    # Host PID trees and containers in one sampling loop
+    results = bm.benchmark_targets(
+        pids=[1234],
+        containers=["app-1", "app-2"],
+        analysis_id="combined-targets-1",
+    )
 ```
 
 Combined-target samples preserve their sources instead of inserting cgroup values into
@@ -487,8 +507,11 @@ instead of silently monitoring a subset.
 
 ### 5. Monitor the whole system
 ```python
-bm = SecBench(interval=1.0)
-results = bm.benchmark_system() # Stop execution anytime with Ctrl+C
+from secbench import SecBench
+
+if __name__ == "__main__":
+    bm = SecBench(interval=1.0)
+    results = bm.benchmark_system()  # Stop execution anytime with Ctrl+C
 ```
 
 ---
