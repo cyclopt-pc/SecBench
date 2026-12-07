@@ -378,7 +378,7 @@ class TestSecureDockerfileVersions:
         assert "FROM python:3.9-bookworm AS python_base" in contents
         assert "FROM python:3.8" not in contents
 
-    @pytest.mark.parametrize("language_version", ["3.9", "3.9-slim", "3.12-bookworm"])
+    @pytest.mark.parametrize("language_version", ["3.9", "3.9-slim", "3.12-bookworm", "3.14-slim"])
     def test_supported_python_secure_versions_generate(self, tmp_path, language_version):
         manager = DockerManager()
         dockerfile = manager.create_dockerfile(
